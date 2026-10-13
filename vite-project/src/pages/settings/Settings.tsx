@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { format, parseISO, differenceInMinutes } from 'date-fns'
 import {
@@ -19,10 +19,10 @@ import { formatCurrency } from '../../lib/format'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../hooks/useAuth'
 import { useClinicSettings } from '../../hooks/useClinicSettings'
-import { staffAdmin } from '../../lib/staffAdmin'
+import { staffAdmin, whatsappNotify } from '../../lib/staffAdmin'
 import { normalizePhone } from '../../lib/phone'
-import { isSupabaseConfigured } from '../../lib/supabase'
-import type { Attendance, AttendanceRequest, Holiday, StaffProfile, UserRole } from '../../lib/types'
+import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import type { Attendance, AttendanceRequest, ClinicSettings, Holiday, StaffProfile, UserRole, WhatsAppMessage } from '../../lib/types'
 
 type SettingsTab = 'staff' | 'attendance' | 'payroll' | 'clinic' | 'whatsapp' | 'security'
 
@@ -1273,6 +1273,9 @@ function WhatsAppTab() {
     whatsapp_phone_number_id: settings.whatsapp_phone_number_id ?? '',
     whatsapp_access_token: settings.whatsapp_access_token ?? '',
     whatsapp_template_invite: settings.whatsapp_template_invite || 'staff_invite',
+    whatsapp_template_reminder: settings.whatsapp_template_reminder || 'appointment_reminder',
+    whatsapp_template_receipt: settings.whatsapp_template_receipt || 'payment_receipt',
+    whatsapp_template_session: settings.whatsapp_template_session || 'session_update',
   }
   const configured = !!current.whatsapp_phone_number_id && !!current.whatsapp_access_token
 
@@ -1348,7 +1351,190 @@ function WhatsAppTab() {
         </div>
         {!isSupabaseConfigured && <p className="text-xs text-amber-600 mt-2">Available in live mode only</p>}
       </Card>
+
+      <PatientMessagesCard
+        settings={settings}
+        current={current}
+        onTemplateChange={(key, value) => setForm({ ...current, [key]: value })}
+        onToggle={async (key, on) => {
+          const ok = await save({ [key]: on ? new Date().toISOString() : null })
+          if (ok) toast.success(on ? 'Turned on — applies to new activity from now' : 'Turned off')
+          else toast.error('Could not update the setting')
+        }}
+        testTo={testTo}
+        configured={configured}
+      />
+
+      <WhatsAppLogCard />
     </div>
+  )
+}
+
+type PatientMessageKind = 'reminder' | 'receipt' | 'session'
+
+const patientMessageTypes: {
+  kind: PatientMessageKind
+  title: string
+  description: string
+  sinceKey: 'whatsapp_reminders_since' | 'whatsapp_receipts_since' | 'whatsapp_sessions_since'
+  templateKey: 'whatsapp_template_reminder' | 'whatsapp_template_receipt' | 'whatsapp_template_session'
+}[] = [
+  {
+    kind: 'reminder',
+    title: 'Appointment reminders',
+    description: 'Sent about a day before each scheduled appointment (8 AM–9 PM only).',
+    sinceKey: 'whatsapp_reminders_since',
+    templateKey: 'whatsapp_template_reminder',
+  },
+  {
+    kind: 'receipt',
+    title: 'Payment receipts',
+    description: 'Sent a few minutes after a payment is recorded, with the invoice balance.',
+    sinceKey: 'whatsapp_receipts_since',
+    templateKey: 'whatsapp_template_receipt',
+  },
+  {
+    kind: 'session',
+    title: 'Session / package updates',
+    description: 'Sent a few minutes after a session is logged, with sessions used and remaining.',
+    sinceKey: 'whatsapp_sessions_since',
+    templateKey: 'whatsapp_template_session',
+  },
+]
+
+/** Per-type on/off switches, template names and test sends for patient messages. */
+function PatientMessagesCard({
+  settings, current, onTemplateChange, onToggle, testTo, configured,
+}: {
+  settings: ClinicSettings
+  current: Record<string, string>
+  onTemplateChange: (key: string, value: string) => void
+  onToggle: (key: string, on: boolean) => Promise<void>
+  testTo: string
+  configured: boolean
+}) {
+  const toast = useToast()
+  const [testing, setTesting] = useState<PatientMessageKind | null>(null)
+  const [toggling, setToggling] = useState<string | null>(null)
+
+  const handleTest = async (kind: PatientMessageKind) => {
+    setTesting(kind)
+    const result = await whatsappNotify({ action: 'test', kind, to: testTo })
+    setTesting(null)
+    if (result.whatsapp_sent) toast.success(`Test message sent to ${testTo}`)
+    else toast.error(result.whatsapp_error ?? result.error ?? 'Test message failed')
+  }
+
+  return (
+    <Card>
+      <h3 className="text-sm font-semibold text-gray-900 mb-1">Patient messages</h3>
+      <p className="text-xs text-gray-500 mb-4">
+        Each needs its own approved template in Meta (see WHATSAPP_SETUP.md). Save template name changes with
+        the button above; tests go to the number in "Send a test message".
+      </p>
+      <div className="divide-y divide-gray-100">
+        {patientMessageTypes.map(type => {
+          const since = settings[type.sinceKey]
+          return (
+            <div key={type.kind} className="py-4 first:pt-0 last:pb-0 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium text-gray-900">{type.title}</p>
+                  <p className="text-xs text-gray-500">{type.description}</p>
+                  {since && <p className="text-xs text-green-600 mt-0.5">On since {format(parseISO(since), 'MMM d, yyyy h:mm a')}</p>}
+                </div>
+                <label className="flex items-center gap-2 flex-shrink-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={!!since}
+                    disabled={!configured || toggling === type.sinceKey}
+                    onChange={async e => {
+                      setToggling(type.sinceKey)
+                      await onToggle(type.sinceKey, e.target.checked)
+                      setToggling(null)
+                    }}
+                    className="rounded border-gray-300 accent-[#3d9cd6]"
+                  />
+                  <span className="text-sm text-gray-700">{since ? 'On' : 'Off'}</span>
+                </label>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  aria-label={`${type.title} template name`}
+                  className={`${fieldClass} flex-1`}
+                  value={current[type.templateKey]}
+                  onChange={e => onTemplateChange(type.templateKey, e.target.value)}
+                />
+                <Button
+                  variant="outline"
+                  loading={testing === type.kind}
+                  icon={<Send size={14} />}
+                  onClick={() => handleTest(type.kind)}
+                  disabled={!isSupabaseConfigured || !configured}
+                >
+                  Test
+                </Button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {!configured && <p className="text-xs text-amber-600 mt-3">Save the Phone Number ID and token first</p>}
+    </Card>
+  )
+}
+
+const messageKindLabels: Record<WhatsAppMessage['kind'], string> = {
+  reminder: 'Reminder', receipt: 'Receipt', session: 'Session', test: 'Test',
+}
+
+/** The latest patient messages and what happened to each. */
+function WhatsAppLogCard() {
+  const [messages, setMessages] = useState<WhatsAppMessage[] | null>(null)
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return
+    void supabase
+      .from('whatsapp_messages')
+      .select('*, patient:patients(full_name)')
+      .order('created_at', { ascending: false })
+      .limit(25)
+      .then(({ data }) => setMessages((data as WhatsAppMessage[] | null) ?? []))
+  }, [])
+
+  if (!isSupabaseConfigured) return null
+
+  return (
+    <Card padding="none">
+      <div className="px-5 py-4 border-b border-gray-100">
+        <h3 className="text-sm font-semibold text-gray-900">Recent patient messages</h3>
+      </div>
+      {messages === null ? (
+        <p className="py-8 text-center text-sm text-gray-500">Loading…</p>
+      ) : messages.length === 0 ? (
+        <p className="py-8 text-center text-sm text-gray-500">No messages sent yet</p>
+      ) : (
+        <div className="divide-y divide-gray-50">
+          {messages.map(m => (
+            <div key={m.id} className="px-5 py-3 flex items-start gap-3">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-gray-900">
+                  <span className="font-medium">{messageKindLabels[m.kind]}</span>
+                  {' — '}{m.patient?.full_name ?? m.to_phone ?? '—'}
+                </p>
+                <p className="text-xs text-gray-500 truncate" title={m.error ?? undefined}>
+                  {format(parseISO(m.created_at), 'MMM d, h:mm a')}
+                  {m.status !== 'sent' && m.error ? ` • ${m.error}` : ''}
+                </p>
+              </div>
+              <Badge variant={m.status === 'sent' ? 'success' : m.status === 'failed' ? 'danger' : 'default'} size="sm">
+                {m.status}
+              </Badge>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
   )
 }
 

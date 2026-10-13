@@ -15,6 +15,12 @@ const DEFAULTS: ClinicSettings = {
   whatsapp_phone_number_id: '',
   whatsapp_access_token: '',
   whatsapp_template_invite: 'staff_invite',
+  whatsapp_template_reminder: 'appointment_reminder',
+  whatsapp_template_receipt: 'payment_receipt',
+  whatsapp_template_session: 'session_update',
+  whatsapp_reminders_since: null,
+  whatsapp_receipts_since: null,
+  whatsapp_sessions_since: null,
   updated_at: new Date().toISOString(),
 }
 

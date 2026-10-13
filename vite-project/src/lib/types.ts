@@ -84,7 +84,27 @@ export interface ClinicSettings {
   whatsapp_phone_number_id?: string
   whatsapp_access_token?: string
   whatsapp_template_invite: string
+  whatsapp_template_reminder: string
+  whatsapp_template_receipt: string
+  whatsapp_template_session: string
+  /** When the feature was switched on; null = off */
+  whatsapp_reminders_since?: string | null
+  whatsapp_receipts_since?: string | null
+  whatsapp_sessions_since?: string | null
   updated_at: string
+}
+
+export interface WhatsAppMessage {
+  id: string
+  kind: 'reminder' | 'receipt' | 'session' | 'test'
+  ref_id?: string | null
+  patient_id?: string | null
+  to_phone?: string | null
+  status: 'sent' | 'failed' | 'skipped'
+  error?: string | null
+  created_at: string
+  // Joined fields
+  patient?: Pick<Patient, 'full_name'> | null
 }
 
 export interface Patient {

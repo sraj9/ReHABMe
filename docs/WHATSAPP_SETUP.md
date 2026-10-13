@@ -72,7 +72,53 @@ Business-initiated WhatsApp messages must use a pre-approved template.
    deliver credentials automatically. If a send ever fails, the app still shows the
    temporary password on screen so you can share it manually.
 
+## 6. Patient messages (reminders, receipts, session updates)
+
+Create three more **Utility** templates in WhatsApp Manager, language **English**.
+Names must match the template names in ReHABMe → Settings → WhatsApp → Patient messages.
+
+**`appointment_reminder`** — 4 variables (name, appointment type, date, time):
+
+```
+Hello {{1}}, this is a reminder of your {{2}} appointment at ReHABMe Physiotherapy on {{3}} at {{4}}. Please call us if you need to reschedule.
+```
+Samples: `Priya`, `physiotherapy`, `Tue, 14 Oct 2026`, `10:30 AM`
+
+**`payment_receipt`** — 5 variables (name, amount, method, date, invoice detail):
+
+```
+Hello {{1}}, we have received your payment of {{2}} by {{3}} on {{4}}. {{5}}. Thank you for choosing ReHABMe Physiotherapy.
+```
+Samples: `Priya`, `₹1,500`, `UPI`, `Tue, 14 Oct 2026`, `Invoice INV-0012, balance due ₹3,000`
+
+**`session_update`** — 3 variables (name, date, package progress):
+
+```
+Hello {{1}}, your therapy session on {{2}} has been recorded. {{3}}. Thank you for visiting ReHABMe Physiotherapy.
+```
+Samples: `Priya`, `Tue, 14 Oct 2026`, `Knee Rehab: 3 of 10 sessions used, 7 remaining`
+
+Once each is approved:
+
+1. Settings → WhatsApp → **Patient messages**: press **Test** next to it (goes to the number in
+   "Send a test message").
+2. Tick it **On**. Only payments/sessions recorded *after* that moment get a message — nothing old
+   is back-sent.
+
+How sending works: a database cron job (migration 015) calls the `whatsapp-notify` edge function
+every 5 minutes. Reminders go out about a day before a *scheduled* appointment, only between
+8 AM and 9 PM IST. Receipts and session updates go out a few minutes after recording (so the
+1-minute session undo and quick payment corrections happen first). Patients without a valid
+mobile number are skipped. Every message — sent, failed or skipped — appears under
+**Recent patient messages**.
+
 ## Costs
 
-Meta's utility conversations have a per-conversation price (in India roughly ₹0.12–0.35)
-after the free tier; at a clinic's invite/reset volume this is effectively negligible.
+Meta charges per delivered template message (verify current rates on Meta's pricing page):
+
+- **Utility** messages (everything this app sends) in India: roughly **₹0.12 each**.
+- Free if the patient messaged your number in the last 24 hours.
+- Meta's test number is free but limited to 5 pre-registered recipients.
+- Add a payment method in Meta Business Manager → WhatsApp account → Payment settings.
+
+Example: 30 patients/day with all three patient messages on ≈ 2,700 messages/month ≈ ₹300–350/month.

@@ -14,7 +14,16 @@ export interface StaffAdminResult {
  * Calls the staff-admin edge function (invite / reset_password / test_whatsapp).
  * Only available in live mode — demo mode handles staff changes locally.
  */
-export async function staffAdmin(body: Record<string, unknown>): Promise<StaffAdminResult> {
+export function staffAdmin(body: Record<string, unknown>): Promise<StaffAdminResult> {
+  return invokeAsStaff('staff-admin', body)
+}
+
+/** Calls the whatsapp-notify edge function (test sends of the patient templates). */
+export function whatsappNotify(body: Record<string, unknown>): Promise<StaffAdminResult> {
+  return invokeAsStaff('whatsapp-notify', body)
+}
+
+async function invokeAsStaff(fn: string, body: Record<string, unknown>): Promise<StaffAdminResult> {
   if (!isSupabaseConfigured) {
     return { ok: false, error: 'Connect Supabase to use this feature' }
   }
@@ -28,7 +37,7 @@ export async function staffAdmin(body: Record<string, unknown>): Promise<StaffAd
     return { ok: false, error: 'Your session has expired — please sign in again' }
   }
 
-  const { data, error } = await supabase.functions.invoke('staff-admin', {
+  const { data, error } = await supabase.functions.invoke(fn, {
     body,
     headers: { Authorization: `Bearer ${session.access_token}` },
   })
