@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { IndianRupee } from 'lucide-react'
 import Button from './ui/Button'
+import UpiQrPanel from './UpiQrPanel'
 import { usePaymentsContext } from '../context/PaymentsContext'
 import { useInvoicesContext } from '../context/InvoicesContext'
 import { useToast } from '../context/ToastContext'
 import { useAuth } from '../hooks/useAuth'
+import { usePrintReceipt } from '../hooks/usePrintReceipt'
 import { invoiceBalance } from '../lib/ledger'
 import { formatCurrency } from '../lib/format'
 import type { Invoice, PaymentMethod } from '../lib/types'
@@ -27,6 +29,7 @@ export default function RecordPaymentModal({ invoice, onClose }: RecordPaymentMo
   const { updateInvoice } = useInvoicesContext()
   const { profile } = useAuth()
   const toast = useToast()
+  const printReceipt = usePrintReceipt()
 
   const balance = invoiceBalance(invoice, payments)
   const today = new Date().toISOString().split('T')[0]
@@ -84,7 +87,8 @@ export default function RecordPaymentModal({ invoice, onClose }: RecordPaymentMo
     toast.success(
       newBalance <= 0
         ? `${formatCurrency(value)} received — invoice ${invoice.invoice_number} fully paid`
-        : `${formatCurrency(value)} received — ${formatCurrency(newBalance)} remaining`
+        : `${formatCurrency(value)} received — ${formatCurrency(newBalance)} remaining`,
+      { action: { label: 'Print receipt', onClick: () => printReceipt(payment) }, duration: 10000 }
     )
     onClose()
   }
@@ -96,7 +100,7 @@ export default function RecordPaymentModal({ invoice, onClose }: RecordPaymentMo
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md bg-white rounded-2xl shadow-xl">
+      <div className="relative w-full max-w-md bg-white rounded-2xl shadow-xl max-h-[calc(100vh-2rem)] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
           <h2 className="text-lg font-semibold text-gray-900">Record Payment</h2>
           <button onClick={onClose} aria-label="Close dialog" className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100">✕</button>
@@ -133,6 +137,12 @@ export default function RecordPaymentModal({ invoice, onClose }: RecordPaymentMo
               </select>
             </div>
           </div>
+          {method === 'upi' && (
+            <UpiQrPanel
+              amount={Number.isFinite(parseFloat(amount)) && parseFloat(amount) > 0 ? parseFloat(amount) : null}
+              note={`ReHABMe ${invoice.invoice_number}`}
+            />
+          )}
           <div>
             <label htmlFor="payment-date" className={labelClass}>Payment Date</label>
             <input id="payment-date" type="date" className={fieldClass} value={paidAt} onChange={e => setPaidAt(e.target.value)} />

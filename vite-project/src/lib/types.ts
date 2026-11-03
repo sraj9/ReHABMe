@@ -94,6 +94,15 @@ export interface ClinicSettings {
   updated_at: string
 }
 
+/** Billing settings every staff member can read (one row) */
+export interface BillingSettings {
+  id: number
+  default_session_fee: number
+  upi_id?: string | null
+  upi_payee_name?: string | null
+  updated_at: string
+}
+
 export interface WhatsAppMessage {
   id: string
   kind: 'reminder' | 'receipt' | 'session' | 'test'
@@ -131,6 +140,10 @@ export interface Patient {
   medications?: string
   notes?: string
   is_active: boolean
+  /** Fee per walk-in session; null/undefined = clinic default */
+  session_fee?: number | null
+  /** Starting point of the account balance (set when balances were introduced) */
+  opening_balance?: number
   created_at: string
   updated_at: string
 }
@@ -212,8 +225,10 @@ export type ExpenseCategory = 'rent' | 'salaries' | 'equipment' | 'supplies' | '
 
 export interface Payment {
   id: string
-  /** null for a daily (walk-in) payment with no invoice behind it */
+  /** null for a payment straight into the patient's account (advance / dues) */
   invoice_id: string | null
+  /** RC-00001…, assigned by the database */
+  receipt_number?: string | null
   patient_id: string
   amount: number
   method: PaymentMethod
@@ -265,6 +280,8 @@ export interface PatientSession {
   package_id?: string | null
   therapist_id?: string | null
   session_at: string
+  /** Charged to the patient's account; 0 for package sessions (prepaid) */
+  fee?: number
   notes?: string | null
   /** Auth user id of whoever logged the session — used for the 1-minute undo window */
   created_by?: string | null

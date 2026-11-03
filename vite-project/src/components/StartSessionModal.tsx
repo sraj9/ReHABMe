@@ -9,6 +9,11 @@ import { useAppointmentsContext } from '../context/AppointmentsContext'
 import { useStaffContext } from '../context/StaffContext'
 import { useToast } from '../context/ToastContext'
 import { useAuth } from '../hooks/useAuth'
+import { useBillingSettings } from '../hooks/useBillingSettings'
+import { useInvoicesContext } from '../context/InvoicesContext'
+import { usePaymentsContext } from '../context/PaymentsContext'
+import { patientAccount } from '../lib/ledger'
+import { formatCurrency } from '../lib/format'
 import { activePackageFor, sessionsRemaining } from '../lib/packages'
 import { followUpBooking, formatSlot, hasBookingOn } from '../lib/scheduling'
 
@@ -24,12 +29,17 @@ export default function StartSessionModal({ onClose, defaultPatientId }: StartSe
   const { sessions, addSession, deleteSession } = useSessionsContext()
   const { staff } = useStaffContext()
   const { appointments, addAppointment } = useAppointmentsContext()
+  const { invoices } = useInvoicesContext()
+  const { payments } = usePaymentsContext()
+  const { billing } = useBillingSettings()
   const { profile } = useAuth()
   const toast = useToast()
 
   const [patientId, setPatientId] = useState(defaultPatientId ?? '')
   const [therapistId, setTherapistId] = useState(profile?.role === 'therapist' ? profile.id : '')
   const [notes, setNotes] = useState('')
+  // null = the patient's own rate (or the clinic default); a string once staff edit it
+  const [feeInput, setFeeInput] = useState<string | null>(null)
   // Follow-up is booked for the next working day at the same time (Sunday is off)
   const [bookFollowUp, setBookFollowUp] = useState(true)
   const [error, setError] = useState('')
@@ -37,6 +47,12 @@ export default function StartSessionModal({ onClose, defaultPatientId }: StartSe
 
   const activePackage = patientId ? activePackageFor(patientId, packages, sessions) : undefined
   const remaining = activePackage ? sessionsRemaining(activePackage, sessions) : 0
+
+  const selectedPatient = patients.find(p => p.id === patientId)
+  const defaultFee = selectedPatient?.session_fee ?? billing?.default_session_fee ?? 0
+  const feeText = feeInput ?? String(defaultFee)
+  const fee = Math.round(parseFloat(feeText || '0') * 100) / 100
+  const balance = selectedPatient ? patientAccount(selectedPatient, invoices, payments, sessions).balance : 0
 
   const followUp = followUpBooking(new Date(), appointments)
   const alreadyBooked = !!(patientId && followUp && hasBookingOn(patientId, followUp.date, appointments))
@@ -52,6 +68,10 @@ export default function StartSessionModal({ onClose, defaultPatientId }: StartSe
       setError('Select a patient')
       return
     }
+    if (!activePackage && (!Number.isFinite(fee) || fee < 0)) {
+      setError('Enter a valid session fee (0 for a free visit)')
+      return
+    }
     setSaving(true)
     setError('')
     const now = new Date().toISOString()
@@ -62,6 +82,8 @@ export default function StartSessionModal({ onClose, defaultPatientId }: StartSe
       id: crypto.randomUUID(),
       patient_id: patientId,
       package_id: activePackage?.id ?? null,
+      // Package sessions are prepaid; walk-ins are charged to the patient's account
+      fee: activePackage ? 0 : fee,
       therapist_id: therapistId || undefined,
       session_at: now,
       notes: notes.trim() || undefined,
@@ -118,7 +140,13 @@ export default function StartSessionModal({ onClose, defaultPatientId }: StartSe
         { action: undo, duration: 10000 }
       )
     } else {
-      toast.success(`Walk-in session logged for ${patient?.full_name}`, { action: undo, duration: 10000 })
+      const after = Math.round((balance - fee) * 100) / 100
+      toast.success(
+        `Walk-in session logged for ${patient?.full_name}${fee > 0 ? ` — ${formatCurrency(fee)} charged, ${
+          after < 0 ? `${formatCurrency(-after)} due` : `${formatCurrency(after)} advance left`
+        }` : ''}`,
+        { action: undo, duration: 10000 }
+      )
     }
     onClose()
   }
@@ -143,7 +171,7 @@ export default function StartSessionModal({ onClose, defaultPatientId }: StartSe
           )}
           <div>
             <label htmlFor="session-patient" className={labelClass}>Patient *</label>
-            <select id="session-patient" className={fieldClass} value={patientId} onChange={e => { setPatientId(e.target.value); setError('') }}>
+            <select id="session-patient" className={fieldClass} value={patientId} onChange={e => { setPatientId(e.target.value); setFeeInput(null); setError('') }}>
               <option value="">Select patient...</option>
               {patients.filter(p => p.is_active).map(p => (
                 <option key={p.id} value={p.id}>{p.full_name}</option>
@@ -177,9 +205,26 @@ export default function StartSessionModal({ onClose, defaultPatientId }: StartSe
                 <p className="text-xs text-gray-500 mt-2">This session will use 1 from the package.</p>
               </div>
             ) : (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
-                <p className="text-sm font-medium text-amber-800">No active package</p>
-                <p className="text-xs text-amber-700 mt-0.5">This will be logged as a walk-in (pay-per-visit) session.</p>
+              <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 space-y-3">
+                <div>
+                  <p className="text-sm font-medium text-amber-800">No active package — walk-in session</p>
+                  <p className="text-xs text-amber-700 mt-0.5">
+                    The fee is charged to the patient's account. Balance now:{' '}
+                    <strong>{balance < 0 ? `${formatCurrency(-balance)} due` : balance > 0 ? `${formatCurrency(balance)} advance` : 'settled'}</strong>
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <label htmlFor="session-fee" className="text-xs font-medium text-amber-800 flex-shrink-0">Session fee (₹)</label>
+                  <input
+                    id="session-fee"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={`${fieldClass} bg-white`}
+                    value={feeText}
+                    onChange={e => setFeeInput(e.target.value)}
+                  />
+                </div>
               </div>
             )
           )}

@@ -89,14 +89,14 @@ Samples: `Priya`, `physiotherapy`, `Tue, 14 Oct 2026`, `10:30 AM`
 ```
 Hello {{1}}, we have received your payment of {{2}} by {{3}} on {{4}}. {{5}}. Thank you for choosing ReHABMe Physiotherapy.
 ```
-Samples: `Priya`, `₹1,500`, `UPI`, `Tue, 14 Oct 2026`, `Invoice INV-0012, balance due ₹3,000`
+Samples: `Priya`, `₹1,500`, `UPI`, `Tue, 14 Oct 2026`, `Added to your account, advance balance ₹900`
 
 **`session_update`** — 3 variables (name, date, package progress):
 
 ```
 Hello {{1}}, your therapy session on {{2}} has been recorded. {{3}}. Thank you for visiting ReHABMe Physiotherapy.
 ```
-Samples: `Priya`, `Tue, 14 Oct 2026`, `Knee Rehab: 3 of 10 sessions used, 7 remaining`
+Samples: `Priya`, `Tue, 14 Oct 2026`, `Walk-in visit fee ₹600, balance due ₹600`
 
 Once each is approved:
 

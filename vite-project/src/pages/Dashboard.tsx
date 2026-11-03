@@ -7,7 +7,7 @@ import Card, { CardHeader } from '../components/ui/Card'
 import Badge, { getAppointmentStatusBadge } from '../components/ui/Badge'
 import RecordPaymentModal from '../components/RecordPaymentModal'
 import InvoicePickerModal from '../components/InvoicePickerModal'
-import DailyPaymentModal from '../components/DailyPaymentModal'
+import ReceivePaymentModal from '../components/ReceivePaymentModal'
 import StartSessionModal from '../components/StartSessionModal'
 import { formatCurrency } from '../lib/format'
 import { deriveRecentActivity } from '../lib/activity'
@@ -18,14 +18,14 @@ import { useNotesContext } from '../context/NotesContext'
 import { useInvoicesContext } from '../context/InvoicesContext'
 import { usePaymentsContext } from '../context/PaymentsContext'
 import { useSessionsContext } from '../context/SessionsContext'
-import { invoiceBalance, effectivePayments } from '../lib/ledger'
+import { effectivePayments, accountBalances, accountTotals } from '../lib/ledger'
 import type { Invoice } from '../lib/types'
 
 export default function Dashboard() {
   const navigate = useNavigate()
   const today = format(new Date(), 'yyyy-MM-dd')
   const [showPicker, setShowPicker] = useState(false)
-  const [showDailyPayment, setShowDailyPayment] = useState(false)
+  const [showReceivePayment, setShowReceivePayment] = useState(false)
   const [paymentTarget, setPaymentTarget] = useState<Invoice | null>(null)
   const [showStartSession, setShowStartSession] = useState(false)
 
@@ -51,7 +51,8 @@ export default function Dashboard() {
   const pendingInvoices = invoices.filter(i => i.status === 'sent' || i.status === 'overdue')
   // Money actually received (payments register), not invoice statuses
   const totalRevenue = effectivePayments(payments).reduce((sum, p) => sum + p.amount, 0)
-  const totalOutstanding = pendingInvoices.reduce((sum, i) => sum + invoiceBalance(i, payments), 0)
+  // What patients owe, from their running account balances
+  const dues = accountTotals(accountBalances(patients, invoices, payments, sessions))
   const recentActivity = deriveRecentActivity(patients, appointments, notes, invoices)
 
   const appointmentTypeLabels: Record<string, string> = {
@@ -130,9 +131,9 @@ export default function Dashboard() {
           color="green"
         />
         <StatCard
-          title="Pending Invoices"
-          value={pendingInvoices.length}
-          subtitle={`${formatCurrency(totalOutstanding)} outstanding`}
+          title="Patient Dues"
+          value={formatCurrency(dues.due)}
+          subtitle={`${dues.patientsDue} patient${dues.patientsDue === 1 ? '' : 's'} owe · ${pendingInvoices.length} open invoices`}
           icon={<Receipt size={24} />}
           color="amber"
         />
@@ -382,14 +383,14 @@ export default function Dashboard() {
         <InvoicePickerModal
           onClose={() => setShowPicker(false)}
           onSelect={invoice => { setShowPicker(false); setPaymentTarget(invoice) }}
-          onDailyPayment={() => { setShowPicker(false); setShowDailyPayment(true) }}
+          onAccountPayment={() => { setShowPicker(false); setShowReceivePayment(true) }}
         />
       )}
       {paymentTarget && (
         <RecordPaymentModal invoice={paymentTarget} onClose={() => setPaymentTarget(null)} />
       )}
-      {showDailyPayment && (
-        <DailyPaymentModal onClose={() => setShowDailyPayment(false)} />
+      {showReceivePayment && (
+        <ReceivePaymentModal onClose={() => setShowReceivePayment(false)} />
       )}
       {showStartSession && (
         <StartSessionModal onClose={() => setShowStartSession(false)} />

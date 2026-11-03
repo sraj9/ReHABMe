@@ -12,7 +12,7 @@ interface EditSessionModalProps {
   onClose: () => void
 }
 
-/** Admin-only: change a logged session's time, therapist, or notes. */
+/** Admin-only: change a logged session's time, therapist, fee, or notes. */
 export default function EditSessionModal({ session, onClose }: EditSessionModalProps) {
   const { updateSession } = useSessionsContext()
   const { staff } = useStaffContext()
@@ -21,12 +21,18 @@ export default function EditSessionModal({ session, onClose }: EditSessionModalP
   const [sessionAt, setSessionAt] = useState(format(parseISO(session.session_at), "yyyy-MM-dd'T'HH:mm"))
   const [therapistId, setTherapistId] = useState(session.therapist_id ?? '')
   const [notes, setNotes] = useState(session.notes ?? '')
+  const [fee, setFee] = useState(String(session.fee ?? 0))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
   const handleSave = async () => {
     if (!sessionAt) {
       setError('Enter the session date and time')
+      return
+    }
+    const feeValue = Math.round(parseFloat(fee || '0') * 100) / 100
+    if (!session.package_id && (!Number.isFinite(feeValue) || feeValue < 0)) {
+      setError('Enter a valid session fee (0 for a free visit)')
       return
     }
     setSaving(true)
@@ -37,6 +43,7 @@ export default function EditSessionModal({ session, onClose }: EditSessionModalP
       session_at: new Date(sessionAt).toISOString(),
       therapist_id: therapistId || null,
       notes: notes.trim() || null,
+      ...(session.package_id ? {} : { fee: feeValue }),
       therapist,
     })
     setSaving(false)
@@ -91,6 +98,13 @@ export default function EditSessionModal({ session, onClose }: EditSessionModalP
               ))}
             </select>
           </div>
+          {!session.package_id && (
+            <div>
+              <label htmlFor="edit-session-fee" className={labelClass}>Session Fee (₹)</label>
+              <input id="edit-session-fee" type="number" min="0" step="0.01" className={fieldClass} value={fee} onChange={e => { setFee(e.target.value); setError('') }} />
+              <p className="text-xs text-gray-400 mt-1">Charged to the patient's account</p>
+            </div>
+          )}
           <div>
             <label htmlFor="edit-session-notes" className={labelClass}>Notes</label>
             <input id="edit-session-notes" className={fieldClass} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional remark for this visit…" />

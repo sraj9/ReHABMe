@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Camera, Save, ScanLine, Upload, User, Shield, Stethoscope } from 'lucide-react'
+import { ArrowLeft, Camera, Save, ScanLine, Upload, User, Shield, Stethoscope, IndianRupee } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Card from '../../components/ui/Card'
 import { usePatientsContext } from '../../context/PatientsContext'
@@ -8,6 +8,9 @@ import { useToast } from '../../context/ToastContext'
 import { scanAssessmentSheet } from '../../lib/scanPatient'
 import { ADULT_DIAGNOSES, PEDIATRIC_DIAGNOSES } from '../../lib/diagnoses'
 import { isSupabaseConfigured } from '../../lib/supabase'
+import { useAuth } from '../../hooks/useAuth'
+import { useBillingSettings } from '../../hooks/useBillingSettings'
+import { formatCurrency } from '../../lib/format'
 import type { Gender } from '../../lib/types'
 
 interface FormData {
@@ -26,6 +29,9 @@ interface FormData {
   allergies: string
   medications: string
   notes: string
+  /** '' = clinic default */
+  session_fee: string
+  opening_balance: string
 }
 
 const defaultForm: FormData = {
@@ -44,6 +50,8 @@ const defaultForm: FormData = {
   allergies: '',
   medications: '',
   notes: '',
+  session_fee: '',
+  opening_balance: '0',
 }
 
 export default function PatientForm() {
@@ -52,6 +60,8 @@ export default function PatientForm() {
   const isEdit = !!id && id !== 'new'
   const { patients, addPatient, updatePatient, error: storeError } = usePatientsContext()
   const toast = useToast()
+  const { profile } = useAuth()
+  const { billing } = useBillingSettings()
 
   const existingPatient = isEdit ? patients.find(p => p.id === id) : null
 
@@ -73,6 +83,8 @@ export default function PatientForm() {
         allergies: existingPatient.allergies || '',
         medications: existingPatient.medications || '',
         notes: existingPatient.notes || '',
+        session_fee: existingPatient.session_fee != null ? String(existingPatient.session_fee) : '',
+        opening_balance: String(existingPatient.opening_balance ?? 0),
       }
     }
     return defaultForm
@@ -135,7 +147,7 @@ export default function PatientForm() {
     const updates: Partial<FormData> = {}
     let filled = 0
     for (const key of Object.keys(defaultForm) as (keyof FormData)[]) {
-      if (key === 'gender' || key === 'address' || key === 'notes') continue
+      if (key === 'gender' || key === 'address' || key === 'notes' || key === 'session_fee' || key === 'opening_balance') continue
       const value = fields[key]
       if (typeof value === 'string' && value.trim()) {
         updates[key] = value.trim()
@@ -176,6 +188,9 @@ export default function PatientForm() {
   const validate = (): boolean => {
     const newErrors: Partial<FormData> = {}
     if (!form.full_name.trim()) newErrors.full_name = 'Full name is required'
+    const fee = Number(form.session_fee)
+    if (form.session_fee.trim() && (!Number.isFinite(fee) || fee < 0)) newErrors.session_fee = 'Enter a valid fee, or leave blank for the clinic default'
+    if (!Number.isFinite(Number(form.opening_balance || '0'))) newErrors.opening_balance = 'Enter a number'
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
   }
@@ -192,12 +207,17 @@ export default function PatientForm() {
     // can be filled in later via Edit Patient)
     const phone = form.phone.trim() || null
     const dateOfBirth = form.date_of_birth || null
+    const billingFields = {
+      session_fee: form.session_fee.trim() ? Math.round(Number(form.session_fee) * 100) / 100 : null,
+      opening_balance: Math.round(Number(form.opening_balance || '0') * 100) / 100,
+    }
     if (isEdit && existingPatient) {
-      result = await updatePatient({ ...existingPatient, ...form, phone, date_of_birth: dateOfBirth, updated_at: now })
+      result = await updatePatient({ ...existingPatient, ...form, ...billingFields, phone, date_of_birth: dateOfBirth, updated_at: now })
     } else {
       const nextNum = patients.length + 1
       result = await addPatient({
         ...form,
+        ...billingFields,
         phone,
         date_of_birth: dateOfBirth,
         id: `patient-${Date.now()}`,
@@ -344,6 +364,50 @@ export default function PatientForm() {
               <label className={labelClass} htmlFor="patient-address">Address</label>
               <input id="patient-address" className={fieldClass} value={form.address} onChange={e => update('address', e.target.value)} placeholder="B-14 Shanti Nagar Society, Ahmedabad" />
             </div>
+          </div>
+        </Card>
+
+        {/* Billing */}
+        <Card>
+          <div className="flex items-center gap-2 mb-5">
+            <div className="p-1.5 bg-[#3d9cd6]/10 rounded-lg">
+              <IndianRupee size={15} className="text-[#3d9cd6]" />
+            </div>
+            <h3 className="text-sm font-semibold text-gray-900">Billing</h3>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label className={labelClass} htmlFor="patient-session_fee">Session Fee (₹)</label>
+              <input
+                id="patient-session_fee"
+                type="number"
+                min="0"
+                step="0.01"
+                className={`${fieldClass} ${errors.session_fee ? 'border-red-400' : ''}`}
+                value={form.session_fee}
+                onChange={e => update('session_fee', e.target.value)}
+                placeholder={`Clinic default (${formatCurrency(billing?.default_session_fee ?? 0)})`}
+              />
+              {errors.session_fee
+                ? <p className={errorClass}>{errors.session_fee}</p>
+                : <p className="text-xs text-gray-400 mt-1">Charged for each walk-in session (not package sessions)</p>}
+            </div>
+            {isEdit && profile?.role === 'admin' && (
+              <div>
+                <label className={labelClass} htmlFor="patient-opening_balance">Opening Balance (₹)</label>
+                <input
+                  id="patient-opening_balance"
+                  type="number"
+                  step="0.01"
+                  className={`${fieldClass} ${errors.opening_balance ? 'border-red-400' : ''}`}
+                  value={form.opening_balance}
+                  onChange={e => update('opening_balance', e.target.value)}
+                />
+                {errors.opening_balance
+                  ? <p className={errorClass}>{errors.opening_balance}</p>
+                  : <p className="text-xs text-gray-400 mt-1">From before balances were tracked: negative = owed, positive = advance</p>}
+              </div>
+            )}
           </div>
         </Card>
 

@@ -193,6 +193,32 @@ async function deliver(settings: Settings, kind: Kind, template: string, items: 
   return sent
 }
 
+/**
+ * The patient's running account balance (+ advance, − due):
+ * opening balance + payments − issued invoices − walk-in session fees.
+ */
+async function accountBalance(patientId: string): Promise<number> {
+  const [patient, payments, invoices, sessions] = await Promise.all([
+    admin.from('patients').select('opening_balance').eq('id', patientId).single(),
+    admin.from('payments').select('amount').eq('patient_id', patientId).eq('voided', false),
+    admin.from('invoices').select('total_amount').eq('patient_id', patientId).neq('status', 'draft'),
+    admin.from('patient_sessions').select('fee').eq('patient_id', patientId).gt('fee', 0),
+  ])
+  const sum = (rows: Record<string, unknown>[] | null, key: string) =>
+    (rows ?? []).reduce((total, row) => total + Number(row[key] ?? 0), 0)
+  const balance = Number(patient.data?.opening_balance ?? 0)
+    + sum(payments.data, 'amount')
+    - sum(invoices.data, 'total_amount')
+    - sum(sessions.data, 'fee')
+  return Math.round(balance * 100) / 100
+}
+
+function balanceText(balance: number): string {
+  if (balance < 0) return `balance due ${rupees(-balance)}`
+  if (balance > 0) return `advance balance ${rupees(balance)}`
+  return 'account fully settled'
+}
+
 function windowStart(since: string): string {
   return new Date(Math.max(Date.parse(since), Date.now() - LOOKBACK_MS)).toISOString()
 }
@@ -245,7 +271,7 @@ async function runReminders(settings: Settings): Promise<number> {
 async function runReceipts(settings: Settings): Promise<number> {
   const { data } = await admin
     .from('payments')
-    .select('id, patient_id, invoice_id, amount, method, paid_at, patient:patients(full_name, phone), invoice:invoices(invoice_number, total_amount)')
+    .select('id, patient_id, invoice_id, amount, method, paid_at, patient:patients(full_name, phone), invoice:invoices(invoice_number)')
     .eq('voided', false)
     .gte('created_at', windowStart(settings.whatsapp_receipts_since!))
     .lte('created_at', new Date(Date.now() - SETTLE_MS).toISOString())
@@ -255,36 +281,20 @@ async function runReceipts(settings: Settings): Promise<number> {
   const done = await alreadyLogged('receipt', (data ?? []).map(p => p.id))
   const pending = (data ?? []).filter(p => !done.has(p.id)).slice(0, BATCH)
 
-  // Balance left on each invoice, from all of its counted payments
-  const invoiceIds = [...new Set(pending.map(p => p.invoice_id).filter(Boolean))] as string[]
-  const paidByInvoice = new Map<string, number>()
-  if (invoiceIds.length > 0) {
-    const { data: invoicePayments } = await admin
-      .from('payments')
-      .select('invoice_id, amount')
-      .eq('voided', false)
-      .in('invoice_id', invoiceIds)
-    for (const p of invoicePayments ?? []) {
-      paidByInvoice.set(p.invoice_id, (paidByInvoice.get(p.invoice_id) ?? 0) + Number(p.amount))
-    }
-  }
-
-  const items: Outgoing[] = pending.map(p => {
-    const invoice = p.invoice as unknown as { invoice_number: string; total_amount: number } | null
-    let detail = 'Daily visit payment'
-    if (invoice && p.invoice_id) {
-      const balance = Math.max(0, Number(invoice.total_amount) - (paidByInvoice.get(p.invoice_id) ?? 0))
-      detail = balance > 0
-        ? `Invoice ${invoice.invoice_number}, balance due ${rupees(balance)}`
-        : `Invoice ${invoice.invoice_number}, now fully paid`
-    }
-    return {
+  const items: Outgoing[] = []
+  for (const p of pending) {
+    const invoice = p.invoice as unknown as { invoice_number: string } | null
+    const balance = await accountBalance(p.patient_id)
+    const detail = invoice
+      ? `Towards invoice ${invoice.invoice_number}, ${balanceText(balance)}`
+      : `Added to your account, ${balanceText(balance)}`
+    items.push({
       refId: p.id,
       patientId: p.patient_id,
       patient: p.patient as unknown as Outgoing['patient'],
       params: name => [name, rupees(Number(p.amount)), methodLabels[p.method] ?? p.method, istDate(p.paid_at), detail],
-    }
-  })
+    })
+  }
   return deliver(settings, 'receipt', settings.whatsapp_template_receipt, items)
 }
 
@@ -294,7 +304,7 @@ async function runReceipts(settings: Settings): Promise<number> {
 async function runSessions(settings: Settings): Promise<number> {
   const { data } = await admin
     .from('patient_sessions')
-    .select('id, patient_id, package_id, session_at, patient:patients(full_name, phone), package:packages(name, total_sessions)')
+    .select('id, patient_id, package_id, session_at, fee, patient:patients(full_name, phone), package:packages(name, total_sessions)')
     .gte('created_at', windowStart(settings.whatsapp_sessions_since!))
     .lte('created_at', new Date(Date.now() - SETTLE_MS).toISOString())
     .order('created_at')
@@ -315,21 +325,24 @@ async function runSessions(settings: Settings): Promise<number> {
     }
   }
 
-  const items: Outgoing[] = pending.map(s => {
+  const items: Outgoing[] = []
+  for (const s of pending) {
     const pkg = s.package as unknown as { name: string; total_sessions: number } | null
     let detail = 'Walk-in visit'
     if (pkg && s.package_id) {
       const used = usedByPackage.get(s.package_id) ?? 0
       const remaining = Math.max(0, pkg.total_sessions - used)
       detail = `${pkg.name}: ${used} of ${pkg.total_sessions} sessions used, ${remaining} remaining`
+    } else if (Number(s.fee) > 0) {
+      detail = `Walk-in visit fee ${rupees(Number(s.fee))}, ${balanceText(await accountBalance(s.patient_id))}`
     }
-    return {
+    items.push({
       refId: s.id,
       patientId: s.patient_id,
       patient: s.patient as unknown as Outgoing['patient'],
       params: name => [name, istDate(s.session_at), detail],
-    }
-  })
+    })
+  }
   return deliver(settings, 'session', settings.whatsapp_template_session, items)
 }
 
@@ -337,7 +350,7 @@ async function runSessions(settings: Settings): Promise<number> {
 function sampleParams(kind: Kind): string[] {
   const today = istDate(new Date().toISOString())
   if (kind === 'reminder') return ['Test Patient', 'physiotherapy', today, '10:30 AM']
-  if (kind === 'receipt') return ['Test Patient', rupees(1500), 'UPI', today, 'Daily visit payment']
+  if (kind === 'receipt') return ['Test Patient', rupees(1500), 'UPI', today, `Added to your account, ${balanceText(900)}`]
   return ['Test Patient', today, 'Knee Rehab: 3 of 10 sessions used, 7 remaining']
 }
 

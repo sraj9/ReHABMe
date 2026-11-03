@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { format, parseISO, subMonths, isSameMonth } from 'date-fns'
 import {
-  IndianRupee, TrendingUp, TrendingDown, Wallet, Plus, Trash2, Receipt, LayoutGrid, Ban, Pencil,
+  IndianRupee, TrendingUp, TrendingDown, Wallet, Plus, Trash2, Receipt, LayoutGrid, Ban, Pencil, Printer,
 } from 'lucide-react'
 import Card from '../../components/ui/Card'
 import Badge from '../../components/ui/Badge'
@@ -12,15 +12,18 @@ import Pagination from '../../components/ui/Pagination'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import RecordPaymentModal from '../../components/RecordPaymentModal'
 import InvoicePickerModal from '../../components/InvoicePickerModal'
-import DailyPaymentModal from '../../components/DailyPaymentModal'
+import ReceivePaymentModal from '../../components/ReceivePaymentModal'
 import EditPaymentModal from '../../components/EditPaymentModal'
 import AccountsChart, { type MonthlyMoney } from './AccountsChart'
 import { usePaymentsContext } from '../../context/PaymentsContext'
 import { useExpensesContext } from '../../context/ExpensesContext'
 import { useInvoicesContext } from '../../context/InvoicesContext'
+import { usePatientsContext } from '../../context/PatientsContext'
+import { useSessionsContext } from '../../context/SessionsContext'
+import { usePrintReceipt } from '../../hooks/usePrintReceipt'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../hooks/useAuth'
-import { invoiceBalance, effectivePayments } from '../../lib/ledger'
+import { invoiceBalance, effectivePayments, accountBalances, accountTotals, receiptNumber } from '../../lib/ledger'
 import { formatCurrency } from '../../lib/format'
 import type { Expense, ExpenseCategory, Invoice, Payment, PaymentMethod } from '../../lib/types'
 
@@ -83,6 +86,8 @@ function OverviewTab() {
   const { payments } = usePaymentsContext()
   const { expenses } = useExpensesContext()
   const { invoices } = useInvoicesContext()
+  const { patients } = usePatientsContext()
+  const { sessions } = useSessionsContext()
 
   const now = new Date()
   const counted = effectivePayments(payments)
@@ -92,9 +97,8 @@ function OverviewTab() {
   const spentThisMonth = expenses
     .filter(e => isSameMonth(parseISO(e.expense_date), now))
     .reduce((sum, e) => sum + e.amount, 0)
-  const outstanding = invoices
-    .filter(i => i.status !== 'paid' && i.status !== 'draft')
-    .reduce((sum, i) => sum + invoiceBalance(i, payments), 0)
+  // What patients owe, from their running account balances
+  const totals = accountTotals(accountBalances(patients, invoices, payments, sessions))
   const net = collectedThisMonth - spentThisMonth
 
   const months: MonthlyMoney[] = Array.from({ length: 6 }, (_, i) => {
@@ -121,9 +125,9 @@ function OverviewTab() {
           color="green"
         />
         <StatCard
-          title="Outstanding"
-          value={formatCurrency(outstanding)}
-          subtitle="Across unpaid invoices"
+          title="Patient Dues"
+          value={formatCurrency(totals.due)}
+          subtitle={`${totals.patientsDue} patient${totals.patientsDue === 1 ? '' : 's'} owe · ${formatCurrency(totals.advance)} advance held`}
           icon={<Wallet size={24} />}
           color="amber"
         />
@@ -155,9 +159,10 @@ function PaymentsTab() {
   const { payments, loading, updatePayment } = usePaymentsContext()
   const { invoices, updateInvoice } = useInvoicesContext()
   const toast = useToast()
+  const printReceipt = usePrintReceipt()
   const [page, setPage] = useState(1)
   const [showPicker, setShowPicker] = useState(false)
-  const [showDailyPayment, setShowDailyPayment] = useState(false)
+  const [showReceivePayment, setShowReceivePayment] = useState(false)
   const [paymentTarget, setPaymentTarget] = useState<Invoice | null>(null)
   const [voidTarget, setVoidTarget] = useState<Payment | null>(null)
   const [editTarget, setEditTarget] = useState<Payment | null>(null)
@@ -207,7 +212,7 @@ function PaymentsTab() {
           <table className="w-full">
             <thead>
               <tr className="border-b border-gray-100">
-                {['Date', 'Patient', 'Invoice', 'Method', 'Received By', 'Amount', ''].map((h, i) => (
+                {['Date', 'Receipt', 'Patient', 'Invoice', 'Method', 'Received By', 'Amount', ''].map((h, i) => (
                   <th key={i} className={`px-5 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide ${h === 'Amount' ? 'text-right' : 'text-left'}`}>{h}</th>
                 ))}
               </tr>
@@ -215,7 +220,7 @@ function PaymentsTab() {
             <tbody className="divide-y divide-gray-50">
               {paged.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-12 text-center text-sm text-gray-500">
+                  <td colSpan={8} className="px-5 py-12 text-center text-sm text-gray-500">
                     {loading ? 'Loading payments…' : 'No payments recorded yet'}
                   </td>
                 </tr>
@@ -223,9 +228,10 @@ function PaymentsTab() {
                 paged.map(payment => (
                   <tr key={payment.id} className={payment.voided ? 'opacity-60' : ''}>
                     <td className="px-5 py-3.5 text-sm text-gray-600">{format(parseISO(payment.paid_at), 'MMM d, yyyy')}</td>
+                    <td className="px-5 py-3.5 text-xs font-mono text-gray-500">{receiptNumber(payment)}</td>
                     <td className="px-5 py-3.5 text-sm font-medium text-gray-900">{payment.patient?.full_name ?? '—'}</td>
                     <td className="px-5 py-3.5 text-sm text-[#3d9cd6]">
-                      {payment.invoice?.invoice_number ?? <Badge variant="warning" size="sm">Daily</Badge>}
+                      {payment.invoice?.invoice_number ?? <Badge variant="info" size="sm">Account</Badge>}
                     </td>
                     <td className="px-5 py-3.5"><Badge variant="default">{methodLabels[payment.method]}</Badge></td>
                     <td className="px-5 py-3.5 text-sm text-gray-600">{payment.receiver?.full_name ?? '—'}</td>
@@ -235,6 +241,14 @@ function PaymentsTab() {
                         <Badge variant="danger" size="sm">wrong entry</Badge>
                       ) : (
                         <div className="flex justify-end gap-1">
+                          <button
+                            onClick={() => printReceipt(payment)}
+                            aria-label="Print receipt"
+                            title="Print receipt"
+                            className="p-1 text-gray-400 hover:text-[#3d9cd6] transition-colors rounded"
+                          >
+                            <Printer size={13} />
+                          </button>
                           <button
                             onClick={() => setEditTarget(payment)}
                             aria-label="Edit payment"
@@ -268,15 +282,15 @@ function PaymentsTab() {
         <InvoicePickerModal
           onClose={() => setShowPicker(false)}
           onSelect={invoice => { setShowPicker(false); setPaymentTarget(invoice) }}
-          onDailyPayment={() => { setShowPicker(false); setShowDailyPayment(true) }}
+          onAccountPayment={() => { setShowPicker(false); setShowReceivePayment(true) }}
         />
       )}
 
       {paymentTarget && (
         <RecordPaymentModal invoice={paymentTarget} onClose={() => setPaymentTarget(null)} />
       )}
-      {showDailyPayment && (
-        <DailyPaymentModal onClose={() => setShowDailyPayment(false)} />
+      {showReceivePayment && (
+        <ReceivePaymentModal onClose={() => setShowReceivePayment(false)} />
       )}
       {editTarget && (
         <EditPaymentModal payment={editTarget} onClose={() => setEditTarget(null)} />
@@ -285,7 +299,7 @@ function PaymentsTab() {
       <ConfirmDialog
         open={!!voidTarget}
         title="Mark as wrong entry?"
-        message={`${voidTarget ? formatCurrency(voidTarget.amount) : ''} (${voidTarget?.patient?.full_name ?? ''}, ${voidTarget?.invoice?.invoice_number ?? ''}) will stay on record but no longer count toward any totals. The invoice's balance reopens if needed.`}
+        message={`${voidTarget ? formatCurrency(voidTarget.amount) : ''} (${voidTarget?.patient?.full_name ?? ''}, ${voidTarget?.invoice?.invoice_number ?? 'account payment'}) will stay on record but no longer count toward any totals. The invoice's balance reopens if needed.`}
         confirmLabel="Mark wrong entry"
         onConfirm={confirmVoid}
         onCancel={() => setVoidTarget(null)}

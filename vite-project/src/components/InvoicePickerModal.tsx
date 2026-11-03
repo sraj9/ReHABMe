@@ -9,11 +9,11 @@ interface InvoicePickerModalProps {
   onClose: () => void
   onSelect: (invoice: Invoice) => void
   /** Collect a one-off payment from a patient with no invoice (no package) */
-  onDailyPayment?: () => void
+  onAccountPayment?: () => void
 }
 
 /** Lists invoices with an outstanding balance so a payment can be recorded against one. */
-export default function InvoicePickerModal({ onClose, onSelect, onDailyPayment }: InvoicePickerModalProps) {
+export default function InvoicePickerModal({ onClose, onSelect, onAccountPayment }: InvoicePickerModalProps) {
   const { invoices } = useInvoicesContext()
   const { payments } = usePaymentsContext()
 
@@ -29,18 +29,18 @@ export default function InvoicePickerModal({ onClose, onSelect, onDailyPayment }
           <h2 className="text-lg font-semibold text-gray-900">Payment Received</h2>
           <button onClick={onClose} aria-label="Close dialog" className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100">✕</button>
         </div>
-        {onDailyPayment && (
+        {onAccountPayment && (
           <button
-            onClick={onDailyPayment}
+            onClick={onAccountPayment}
             className="w-full px-6 py-3.5 flex items-center gap-3 border-b border-gray-100 hover:bg-[#3d9cd6]/5 text-left"
           >
             <span className="p-2 bg-[#b7f383]/40 rounded-lg flex-shrink-0">
               <IndianRupee size={15} className="text-[#3d9cd6]" />
             </span>
             <span>
-              <span className="block text-sm font-semibold text-gray-900">Daily payment</span>
+              <span className="block text-sm font-semibold text-gray-900">Payment to patient account</span>
               <span className="block text-xs text-gray-500">
-                For a patient without a package — collect today's visit charge
+                Any amount — clears session dues, anything extra is kept as advance
               </span>
             </span>
           </button>

@@ -4,7 +4,7 @@ import { format, parseISO, differenceInYears } from 'date-fns'
 import {
   ArrowLeft, Edit, Calendar, FileText, Receipt, IndianRupee,
   Phone, Mail, MapPin, AlertCircle, Pill, Shield,
-  User, UserPlus, Stethoscope, CalendarDays, Pencil, Trash2, Undo2, UserX, UserCheck
+  User, UserPlus, Stethoscope, CalendarDays, Pencil, Trash2, Undo2, UserX, UserCheck, Printer
 } from 'lucide-react'
 import Card from '../../components/ui/Card'
 import Badge, { getAppointmentStatusBadge } from '../../components/ui/Badge'
@@ -17,15 +17,17 @@ import { usePaymentsContext } from '../../context/PaymentsContext'
 import { usePackagesContext } from '../../context/PackagesContext'
 import { useSessionsContext } from '../../context/SessionsContext'
 import { formatCurrency } from '../../lib/format'
-import { invoiceBalance, effectivePayments } from '../../lib/ledger'
+import { patientAccount, receiptNumber } from '../../lib/ledger'
 import { sessionsRemaining } from '../../lib/packages'
 import StartSessionModal from '../../components/StartSessionModal'
 import AssignPackageModal from '../../components/AssignPackageModal'
 import EditSessionModal from '../../components/EditSessionModal'
-import DailyPaymentModal from '../../components/DailyPaymentModal'
+import ReceivePaymentModal from '../../components/ReceivePaymentModal'
 import EditPaymentModal from '../../components/EditPaymentModal'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import { useAuth } from '../../hooks/useAuth'
+import { useBillingSettings } from '../../hooks/useBillingSettings'
+import { usePrintReceipt } from '../../hooks/usePrintReceipt'
 import { useToast } from '../../context/ToastContext'
 import PainTrendChart from './PainTrendChart'
 import type { Payment, PatientSession, PaymentMethod } from '../../lib/types'
@@ -46,7 +48,7 @@ export default function PatientDetail() {
   const [showAssignPackage, setShowAssignPackage] = useState(false)
   const [editSession, setEditSession] = useState<PatientSession | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<PatientSession | null>(null)
-  const [showDailyPayment, setShowDailyPayment] = useState(false)
+  const [showReceivePayment, setShowReceivePayment] = useState(false)
   const [editPayment, setEditPayment] = useState<Payment | null>(null)
   const [togglingActive, setTogglingActive] = useState(false)
   // Ticks while the Sessions tab is open so the 1-minute undo window closes visibly
@@ -61,6 +63,8 @@ export default function PatientDetail() {
   const { sessions, deleteSession } = useSessionsContext()
   const { profile } = useAuth()
   const toast = useToast()
+  const printReceipt = usePrintReceipt()
+  const { billing } = useBillingSettings()
 
   useEffect(() => {
     if (activeTab !== 'sessions') return
@@ -101,16 +105,8 @@ export default function PatientDetail() {
   const patientAppointments = appointments.filter(a => a.patient_id === id)
   const patientNotes = notes.filter(n => n.patient_id === id)
   const patientInvoices = invoices.filter(i => i.patient_id === id)
-  const patientPayments = payments.filter(p => p.patient_id === id)
   const patientPackages = packages.filter(p => p.patient_id === id)
   const patientSessions = sessions.filter(s => s.patient_id === id)
-
-  // Ledger totals: drafts are not yet owed, so bill only issued invoices
-  const totalBilled = patientInvoices.filter(i => i.status !== 'draft').reduce((s, i) => s + i.total_amount, 0)
-  const totalReceived = effectivePayments(patientPayments).reduce((s, p) => s + p.amount, 0)
-  const totalBalance = patientInvoices
-    .filter(i => i.status !== 'draft' && i.status !== 'paid')
-    .reduce((s, i) => s + invoiceBalance(i, payments), 0)
 
   if (!patient) {
     return (
@@ -124,6 +120,9 @@ export default function PatientDetail() {
   }
 
   const age = patient.date_of_birth ? differenceInYears(new Date(), parseISO(patient.date_of_birth)) : null
+
+  // One running balance: payments in, issued invoices and walk-in session fees out
+  const account = patientAccount(patient, invoices, payments, sessions)
 
   const appointmentTypeLabels: Record<string, string> = {
     initial_assessment: 'Initial Assessment',
@@ -554,29 +553,42 @@ export default function PatientDetail() {
       {/* Billing tab */}
       {activeTab === 'billing' && (
         <div className="space-y-5">
-        {/* Ledger summary */}
+        {/* Account summary */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {[
-            { label: 'Total Billed', value: totalBilled, color: 'text-gray-900' },
-            { label: 'Received', value: totalReceived, color: 'text-green-600' },
-            { label: 'Balance Due', value: totalBalance, color: totalBalance > 0 ? 'text-red-600' : 'text-gray-900' },
-          ].map(item => (
-            <Card key={item.label}>
-              <p className="text-xs text-gray-500">{item.label}</p>
-              <p className={`text-xl font-bold mt-1 ${item.color}`}>{formatCurrency(item.value)}</p>
-            </Card>
-          ))}
+          <Card>
+            <p className="text-xs text-gray-500">Charged</p>
+            <p className="text-xl font-bold mt-1 text-gray-900">{formatCurrency(account.charged)}</p>
+            <p className="text-xs text-gray-400 mt-0.5">Invoices + walk-in sessions</p>
+          </Card>
+          <Card>
+            <p className="text-xs text-gray-500">Received</p>
+            <p className="text-xl font-bold mt-1 text-green-600">{formatCurrency(account.received)}</p>
+          </Card>
+          <Card>
+            <p className="text-xs text-gray-500">Balance</p>
+            <p className={`text-xl font-bold mt-1 ${account.balance < 0 ? 'text-red-600' : account.balance > 0 ? 'text-green-600' : 'text-gray-900'}`}>
+              {account.balance < 0
+                ? `${formatCurrency(-account.balance)} due`
+                : account.balance > 0
+                  ? `${formatCurrency(account.balance)} advance`
+                  : 'Settled'}
+            </p>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Session fee {formatCurrency(patient.session_fee ?? billing?.default_session_fee ?? 0)}
+              {patient.session_fee == null ? ' (clinic default)' : ''}
+            </p>
+          </Card>
         </div>
 
         <Card padding="none">
           <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-gray-900">Invoice History</h3>
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" icon={<IndianRupee size={14} />} onClick={() => setShowDailyPayment(true)}>
-                Daily Payment
-              </Button>
-              <Button size="sm" icon={<Receipt size={14} />} onClick={() => navigate(`/billing?new=1&patient=${id}`)}>
+              <Button size="sm" variant="outline" icon={<Receipt size={14} />} onClick={() => navigate(`/billing?new=1&patient=${id}`)}>
                 Create Invoice
+              </Button>
+              <Button size="sm" icon={<IndianRupee size={14} />} onClick={() => setShowReceivePayment(true)}>
+                Receive Payment
               </Button>
             </div>
           </div>
@@ -600,36 +612,60 @@ export default function PatientDetail() {
           )}
         </Card>
 
-        {/* Payment history — see billing tab render below */}
+        {/* Account statement: every charge and payment, newest first */}
         <Card padding="none">
           <div className="px-5 py-4 border-b border-gray-100">
-            <h3 className="text-sm font-semibold text-gray-900">Payment History</h3>
+            <h3 className="text-sm font-semibold text-gray-900">Account Statement</h3>
           </div>
-          {patientPayments.length === 0 ? (
-            <div className="py-10 text-center text-sm text-gray-500">No payments recorded</div>
+          {account.entries.length === 0 ? (
+            <div className="py-10 text-center text-sm text-gray-500">No charges or payments yet</div>
           ) : (
             <div className="divide-y divide-gray-50">
-              {patientPayments.map(payment => (
-                <div key={payment.id} className={`px-5 py-3.5 flex items-center gap-4 ${payment.voided ? 'opacity-60' : ''}`}>
+              {account.entries.slice().reverse().map(entry => (
+                <div key={entry.id} className={`px-5 py-3.5 flex items-center gap-4 ${entry.counted ? '' : 'opacity-60'}`}>
                   <div className="flex-1 min-w-0">
-                    <p className={`text-sm font-medium text-gray-900 ${payment.voided ? 'line-through' : ''}`}>{formatCurrency(payment.amount)} — {paymentMethodLabels[payment.method]}</p>
+                    <p className={`text-sm font-medium text-gray-900 ${entry.counted ? '' : 'line-through'}`}>
+                      {entry.description}
+                      {entry.payment && ` — ${paymentMethodLabels[entry.payment.method]}`}
+                    </p>
                     <p className="text-xs text-gray-500">
-                      {format(parseISO(payment.paid_at), 'MMM d, yyyy')}
-                      {payment.invoice?.invoice_number ? ` • ${payment.invoice.invoice_number}` : ''}
-                      {payment.notes ? ` • ${payment.notes}` : ''}
+                      {entry.kind === 'opening' ? 'Before balance tracking' : format(parseISO(entry.date), 'MMM d, yyyy')}
+                      {entry.payment && ` • ${receiptNumber(entry.payment)}`}
+                      {entry.session?.therapist?.full_name && ` • ${entry.session.therapist.full_name}`}
+                      {entry.payment?.notes && ` • ${entry.payment.notes}`}
+                      {!entry.counted && ' • wrong entry'}
                     </p>
                   </div>
-                  <Badge variant={payment.voided ? 'danger' : 'success'} size="sm">{payment.voided ? 'wrong entry' : 'received'}</Badge>
-                  {isAdmin && !payment.voided && (
-                    <button
-                      onClick={() => setEditPayment(payment)}
-                      aria-label="Edit payment"
-                      title="Edit payment"
-                      className="p-1 text-gray-400 hover:text-[#3d9cd6] transition-colors rounded"
-                    >
-                      <Pencil size={13} />
-                    </button>
-                  )}
+                  <div className="text-right">
+                    <p className={`text-sm font-semibold ${entry.amount > 0 ? 'text-green-600' : 'text-gray-900'}`}>
+                      {entry.amount > 0 ? '+' : '−'}{formatCurrency(Math.abs(entry.amount))}
+                    </p>
+                    <p className={`text-xs ${entry.balance < 0 ? 'text-red-500' : 'text-gray-400'}`}>
+                      {entry.balance < 0 ? `${formatCurrency(-entry.balance)} due` : `${formatCurrency(entry.balance)} bal`}
+                    </p>
+                  </div>
+                  <div className="flex gap-1 w-14 justify-end">
+                    {entry.payment && entry.counted && (
+                      <button
+                        onClick={() => printReceipt(entry.payment!)}
+                        aria-label="Print receipt"
+                        title="Print receipt"
+                        className="p-1 text-gray-400 hover:text-[#3d9cd6] transition-colors rounded"
+                      >
+                        <Printer size={13} />
+                      </button>
+                    )}
+                    {isAdmin && entry.payment && entry.counted && (
+                      <button
+                        onClick={() => setEditPayment(entry.payment!)}
+                        aria-label="Edit payment"
+                        title="Edit payment"
+                        className="p-1 text-gray-400 hover:text-[#3d9cd6] transition-colors rounded"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -638,8 +674,8 @@ export default function PatientDetail() {
         </div>
       )}
 
-      {showDailyPayment && (
-        <DailyPaymentModal defaultPatientId={patient.id} onClose={() => setShowDailyPayment(false)} />
+      {showReceivePayment && (
+        <ReceivePaymentModal defaultPatientId={patient.id} onClose={() => setShowReceivePayment(false)} />
       )}
       {editPayment && (
         <EditPaymentModal payment={editPayment} onClose={() => setEditPayment(null)} />

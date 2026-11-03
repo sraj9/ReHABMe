@@ -19,6 +19,7 @@ import { formatCurrency } from '../../lib/format'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../hooks/useAuth'
 import { useClinicSettings } from '../../hooks/useClinicSettings'
+import { useBillingSettings } from '../../hooks/useBillingSettings'
 import { staffAdmin, whatsappNotify } from '../../lib/staffAdmin'
 import { normalizePhone } from '../../lib/phone'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
@@ -67,7 +68,7 @@ export default function Settings() {
       {activeTab === 'staff' && <StaffTab isAdmin={isAdmin} />}
       {activeTab === 'attendance' && <AttendanceTab isAdmin={isAdmin} />}
       {activeTab === 'payroll' && isAdmin && <PayrollTab />}
-      {activeTab === 'clinic' && isAdmin && <ClinicTab />}
+      {activeTab === 'clinic' && isAdmin && <div className="space-y-5"><ClinicTab /><BillingSettingsCard /></div>}
       {activeTab === 'whatsapp' && isAdmin && <WhatsAppTab />}
       {activeTab === 'security' && <SecurityTab />}
     </div>
@@ -1250,6 +1251,82 @@ function ClinicTab() {
       </div>
       <div className="mt-5 flex justify-end max-w-2xl">
         <Button loading={saving} onClick={handleSave}>Save Changes</Button>
+      </div>
+    </Card>
+  )
+}
+
+/** Default session fee and the clinic UPI ID used for payment QR codes. */
+function BillingSettingsCard() {
+  const { billing, loading, save } = useBillingSettings()
+  const toast = useToast()
+  const [form, setForm] = useState<{ default_session_fee: string; upi_id: string; upi_payee_name: string } | null>(null)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  if (loading) return <Card><p className="text-sm text-gray-500 py-6 text-center">Loading billing settings…</p></Card>
+  if (!billing) return <Card><p className="text-sm text-gray-500 py-6 text-center">Could not load billing settings — run migration 016 in the Supabase SQL editor.</p></Card>
+
+  const current = form ?? {
+    default_session_fee: String(billing.default_session_fee ?? 0),
+    upi_id: billing.upi_id ?? '',
+    upi_payee_name: billing.upi_payee_name ?? '',
+  }
+  const set = (key: keyof typeof current, value: string) => { setForm({ ...current, [key]: value }); setError('') }
+
+  const handleSave = async () => {
+    const fee = Math.round(Number(current.default_session_fee || '0') * 100) / 100
+    if (!Number.isFinite(fee) || fee < 0) {
+      setError('Enter a valid default session fee')
+      return
+    }
+    const upiId = current.upi_id.trim()
+    if (upiId && !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(upiId)) {
+      setError('UPI ID looks wrong — it should be like clinicname@okhdfcbank')
+      return
+    }
+    setSaving(true)
+    const ok = await save({ default_session_fee: fee, upi_id: upiId || null, upi_payee_name: current.upi_payee_name.trim() || null })
+    setSaving(false)
+    if (ok) {
+      setForm(null)
+      toast.success('Billing settings saved')
+    } else {
+      toast.error('Could not save billing settings')
+    }
+  }
+
+  return (
+    <Card>
+      <div className="flex items-center gap-2 mb-1">
+        <Wallet size={16} className="text-[#3d9cd6]" />
+        <h3 className="text-sm font-semibold text-gray-900">Billing &amp; UPI</h3>
+      </div>
+      <p className="text-xs text-gray-500 mb-5">
+        Walk-in sessions charge the patient's own fee, or this default. The UPI ID is used for the payment QR code.
+      </p>
+      {error && (
+        <div className="bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-4 max-w-2xl">
+          <p className="text-xs text-red-600">{error}</p>
+        </div>
+      )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+        <div>
+          <label htmlFor="billing-fee" className={labelClass}>Default Session Fee (₹)</label>
+          <input id="billing-fee" type="number" min="0" step="0.01" className={fieldClass} value={current.default_session_fee} onChange={e => set('default_session_fee', e.target.value)} />
+        </div>
+        <div />
+        <div>
+          <label htmlFor="billing-upi" className={labelClass}>Clinic UPI ID</label>
+          <input id="billing-upi" className={fieldClass} value={current.upi_id} onChange={e => set('upi_id', e.target.value)} placeholder="rehabme@okhdfcbank" />
+        </div>
+        <div>
+          <label htmlFor="billing-payee" className={labelClass}>Payee Name (shown in UPI apps)</label>
+          <input id="billing-payee" className={fieldClass} value={current.upi_payee_name} onChange={e => set('upi_payee_name', e.target.value)} placeholder="ReHABMe Physiotherapy" />
+        </div>
+      </div>
+      <div className="mt-5 flex justify-end max-w-2xl">
+        <Button loading={saving} onClick={handleSave}>Save Billing Settings</Button>
       </div>
     </Card>
   )

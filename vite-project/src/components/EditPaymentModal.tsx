@@ -99,7 +99,7 @@ export default function EditPaymentModal({ payment, onClose }: EditPaymentModalP
         <div className="px-6 py-5 space-y-4">
           <div className="bg-gray-50 rounded-xl px-4 py-3 flex items-center justify-between">
             <div>
-              <p className="text-sm font-semibold text-[#3d9cd6]">{payment.invoice?.invoice_number ?? 'Daily payment'}</p>
+              <p className="text-sm font-semibold text-[#3d9cd6]">{payment.invoice?.invoice_number ?? 'Payment to account'}</p>
               <p className="text-xs text-gray-500">{payment.patient?.full_name}</p>
             </div>
             {invoice && (
