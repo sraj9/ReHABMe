@@ -52,6 +52,15 @@ describe('payroll', () => {
     expect(calc.payout).toBe(15000)
   })
 
+  it('counts worked days as full days of the daily hours', () => {
+    const month = new Date('2026-09-01T00:00:00')
+    // Two full days and one half day
+    const attendance = [att('2026-09-01', '09:00', '17:00'), att('2026-09-02', '09:00', '17:00'), att('2026-09-03', '09:00', '13:00')]
+    const calc = payoutFor(staff(), month, attendance, [])
+    expect(calc.daysPresent).toBe(3)
+    expect(calc.workedDays).toBe(2.5)
+  })
+
   it('reports no payout when a salary has not been set', () => {
     const calc = payoutFor(staff({ monthly_salary: null }), new Date('2026-09-01T00:00:00'), [], [])
     expect(calc.payout).toBeNull()

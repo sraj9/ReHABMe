@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { format, parseISO, differenceInMinutes } from 'date-fns'
+import { endOfMonth, format, parseISO, startOfMonth, subMonths } from 'date-fns'
 import {
   Users, Plus, Shield, Building2, CheckCircle, Edit, Trash2, KeyRound,
-  MessageCircle, MapPin, Send, ExternalLink, Wallet, CalendarOff, ClockAlert,
+  MessageCircle, MapPin, Send, ExternalLink, Wallet, CalendarOff, ClockAlert, FileSpreadsheet, FileDown,
 } from 'lucide-react'
 import Card from '../../components/ui/Card'
 import Badge from '../../components/ui/Badge'
@@ -15,6 +15,7 @@ import { useAttendanceRequestsContext } from '../../context/AttendanceRequestsCo
 import { useHolidaysContext } from '../../context/HolidaysContext'
 import RegularizeAttendanceModal from '../../components/RegularizeAttendanceModal'
 import { payoutFor } from '../../lib/payroll'
+import { buildAttendanceReport, dayKey, formatMinutes, punchMinutes } from '../../lib/attendanceReport'
 import { formatCurrency } from '../../lib/format'
 import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../hooks/useAuth'
@@ -654,6 +655,23 @@ function PayrollTab() {
   const { attendance } = useAttendanceContext()
   const { holidays } = useHolidaysContext()
   const [month, setMonth] = useState(() => format(new Date(), 'yyyy-MM'))
+  // Same numbers either way; days = hours ÷ that person's hours per day.
+  // The choice is remembered on this device.
+  const [unit, setUnitState] = useState<'days' | 'hours'>(() => {
+    try {
+      return localStorage.getItem('rehabme_payroll_unit') === 'hours' ? 'hours' : 'days'
+    } catch {
+      return 'days'
+    }
+  })
+  const setUnit = (u: 'days' | 'hours') => {
+    setUnitState(u)
+    try {
+      localStorage.setItem('rehabme_payroll_unit', u)
+    } catch {
+      // Storage blocked (private window) — the toggle still works for this visit
+    }
+  }
 
   const monthDate = parseISO(`${month}-01T00:00:00`)
   const active = staff.filter(m => m.is_active)
@@ -673,9 +691,26 @@ function PayrollTab() {
               {workingDays} working days · {monthHolidays.length} holiday{monthHolidays.length === 1 ? '' : 's'} · Sundays off
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <label htmlFor="payroll-month" className="text-xs font-medium text-gray-500">Month</label>
-            <input id="payroll-month" type="month" value={month} onChange={e => setMonth(e.target.value)} className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3d9cd6]" />
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-gray-500">Show in</span>
+              <div className="flex bg-gray-100 rounded-lg p-0.5" role="group" aria-label="Show attendance in">
+                {(['days', 'hours'] as const).map(u => (
+                  <button
+                    key={u}
+                    onClick={() => setUnit(u)}
+                    aria-pressed={unit === u}
+                    className={`px-3 py-1 rounded-md text-xs font-medium capitalize transition-colors ${unit === u ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'}`}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <label htmlFor="payroll-month" className="text-xs font-medium text-gray-500">Month</label>
+              <input id="payroll-month" type="month" value={month} onChange={e => setMonth(e.target.value)} className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3d9cd6]" />
+            </div>
           </div>
         </div>
 
@@ -703,8 +738,19 @@ function PayrollTab() {
                       {member.monthly_salary != null ? formatCurrency(Number(member.monthly_salary)) : <span className="text-amber-600 text-xs">not set</span>}
                     </td>
                     <td className="px-5 py-3.5 text-sm text-gray-600">{Number(member.daily_working_hours ?? 8)}h</td>
-                    <td className="px-5 py-3.5 text-sm text-gray-600">{calc.expectedHours}h</td>
-                    <td className="px-5 py-3.5 text-sm font-medium text-gray-900">{calc.actualHours}h</td>
+                    {unit === 'days' ? (
+                      <>
+                        <td className="px-5 py-3.5 text-sm text-gray-600">{calc.workingDays} days</td>
+                        <td className="px-5 py-3.5 text-sm font-medium text-gray-900" title={`${calc.actualHours}h worked ÷ ${Number(member.daily_working_hours ?? 8)}h per day`}>
+                          {calc.workedDays} days
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="px-5 py-3.5 text-sm text-gray-600">{calc.expectedHours}h</td>
+                        <td className="px-5 py-3.5 text-sm font-medium text-gray-900">{calc.actualHours}h</td>
+                      </>
+                    )}
                     <td className="px-5 py-3.5">
                       <Badge variant={pct >= 95 ? 'success' : pct >= 75 ? 'warning' : 'danger'} size="sm">{pct}%</Badge>
                     </td>
@@ -731,7 +777,10 @@ function PayrollTab() {
           </table>
         </div>
         <p className="px-5 py-3 text-xs text-gray-400 border-t border-gray-100">
-          Payout = salary x (hours worked / hours expected). Over 100% means overtime — adjust manually when paying.
+          {unit === 'days'
+            ? 'Worked days = hours worked ÷ hours per day, so a 4h half day counts as 0.5. Payout = salary x (worked days / working days).'
+            : 'Payout = salary x (hours worked / hours expected).'}{' '}
+          Over 100% means overtime — adjust manually when paying.
         </p>
       </Card>
 
@@ -857,20 +906,61 @@ function HolidayManager({ month }: { month: string }) {
 // ============================================================
 function AttendanceTab({ isAdmin }: { isAdmin: boolean }) {
   const { attendance, loading } = useAttendanceContext()
+  const { staff } = useStaffContext()
+  const { holidays } = useHolidaysContext()
   const { profile } = useAuth()
-  const [dateFilter, setDateFilter] = useState('')
+  const toast = useToast()
+  const [from, setFrom] = useState(() => format(startOfMonth(new Date()), 'yyyy-MM-dd'))
+  const [to, setTo] = useState(() => format(new Date(), 'yyyy-MM-dd'))
+  const [staffFilter, setStaffFilter] = useState('')
+  const [exporting, setExporting] = useState<'sheet' | 'pdf' | null>(null)
   const [showRegularize, setShowRegularize] = useState(false)
 
   // Therapists see only their own punches (the database enforces this too);
-  // admins see the whole clinic.
-  const visible = isAdmin ? attendance : attendance.filter(a => a.profile_id === profile?.id)
-  const filtered = visible.filter(a => !dateFilter || a.check_in_at.startsWith(dateFilter))
+  // admins see the whole clinic, optionally narrowed to one person.
+  const visible = isAdmin
+    ? attendance.filter(a => !staffFilter || a.profile_id === staffFilter)
+    : attendance.filter(a => a.profile_id === profile?.id)
+  const [start, end] = from <= to ? [from, to] : [to, from]
+  const filtered = visible.filter(a => {
+    const day = dayKey(a.check_in_at)
+    return (!start || day >= start) && (!end || day <= end)
+  })
 
-  /** Minutes worked in one entry; an open (not-yet-checked-out) entry counts 0. */
-  const entryMinutes = (a: Attendance): number =>
-    a.check_out_at ? Math.max(0, differenceInMinutes(parseISO(a.check_out_at), parseISO(a.check_in_at))) : 0
+  const staffOptions = staff.slice().sort((a, b) => a.full_name.localeCompare(b.full_name))
+  const selectedStaff = staff.find(m => m.id === staffFilter)
+  const scope = !isAdmin ? profile?.full_name ?? 'My attendance' : selectedStaff?.full_name ?? 'All staff'
 
-  const hm = (mins: number): string => `${Math.floor(mins / 60)}h ${mins % 60}m`
+  const setRange = (monthsBack: number) => {
+    const month = subMonths(new Date(), monthsBack)
+    setFrom(format(startOfMonth(month), 'yyyy-MM-dd'))
+    setTo(format(monthsBack === 0 ? new Date() : endOfMonth(month), 'yyyy-MM-dd'))
+  }
+
+  const download = async (kind: 'sheet' | 'pdf') => {
+    if (!start || !end) {
+      toast.error('Pick a From and To date first')
+      return
+    }
+    setExporting(kind)
+    try {
+      const { downloadAttendanceSheet, downloadAttendancePdf } = await import('../../lib/attendanceExport')
+      // Everyone in scope gets a row, so a person with no punches shows as absent
+      const people = !isAdmin
+        ? profile ? [{ id: profile.id, name: profile.full_name }] : []
+        : selectedStaff
+          ? [{ id: selectedStaff.id, name: selectedStaff.full_name }]
+          : staff.filter(m => m.is_active).map(m => ({ id: m.id, name: m.full_name }))
+      const report = buildAttendanceReport({ attendance: visible, people, from: start, to: end, holidays })
+      if (kind === 'sheet') downloadAttendanceSheet(report, { scope })
+      else downloadAttendancePdf(report, { scope })
+    } catch (err) {
+      console.error('Attendance export failed', err)
+      toast.error('Could not create the download. Please try again.')
+    } finally {
+      setExporting(null)
+    }
+  }
 
   // A single stretch longer than this is almost certainly a missed punch-out
   const SUSPECT_MINUTES = 16 * 60
@@ -878,30 +968,67 @@ function AttendanceTab({ isAdmin }: { isAdmin: boolean }) {
   // Group by calendar day (newest first), then by staff member within the day
   const days = Object.entries(
     filtered.reduce<Record<string, Attendance[]>>((acc, a) => {
-      const key = format(parseISO(a.check_in_at), 'yyyy-MM-dd')
-      ;(acc[key] ||= []).push(a)
+      ;(acc[dayKey(a.check_in_at)] ||= []).push(a)
       return acc
     }, {})
   ).sort(([a], [b]) => b.localeCompare(a))
+
+  const filterClass = 'px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3d9cd6]'
 
   return (
     <div className="space-y-5">
     {isAdmin ? <RegularizationQueue /> : <MyRequestsPanel onRaise={() => setShowRegularize(true)} />}
     <Card padding="none">
-      <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3 flex-wrap">
-        <div>
-          <h3 className="text-sm font-semibold text-gray-900">{isAdmin ? 'Staff Attendance' : 'My Punch History'}</h3>
-          <p className="text-xs text-gray-500 mt-0.5">
-            {isAdmin
-              ? 'Daily totals across all punches — GPS check-ins plus approved regularizations'
-              : 'Your check-ins and check-outs, with hours totalled per day'}
-          </p>
+      <div className="px-5 py-4 border-b border-gray-100 space-y-3">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h3 className="text-sm font-semibold text-gray-900">{isAdmin ? 'Staff Attendance' : 'My Punch History'}</h3>
+            <p className="text-xs text-gray-500 mt-0.5">
+              {isAdmin
+                ? 'Daily totals across all punches — GPS check-ins plus approved regularizations'
+                : 'Your check-ins and check-outs, with hours totalled per day'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              loading={exporting === 'sheet'}
+              disabled={exporting !== null}
+              icon={<FileSpreadsheet size={14} />}
+              onClick={() => void download('sheet')}
+              title="Excel / Google Sheets — summary, day-by-day register and every punch"
+            >
+              Sheet
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              loading={exporting === 'pdf'}
+              disabled={exporting !== null}
+              icon={<FileDown size={14} />}
+              onClick={() => void download('pdf')}
+              title="Printable PDF — summary, register and daily log"
+            >
+              PDF
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <label htmlFor="attendance-date" className="text-xs font-medium text-gray-500">Date</label>
-          <input id="attendance-date" type="date" value={dateFilter} onChange={e => setDateFilter(e.target.value)} className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3d9cd6]" />
-          {dateFilter && (
-            <button onClick={() => setDateFilter('')} className="text-xs text-gray-500 hover:text-gray-800">Clear</button>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <label htmlFor="attendance-from" className="text-xs font-medium text-gray-500">From</label>
+          <input id="attendance-from" type="date" value={from} onChange={e => setFrom(e.target.value)} className={filterClass} />
+          <label htmlFor="attendance-to" className="text-xs font-medium text-gray-500">To</label>
+          <input id="attendance-to" type="date" value={to} onChange={e => setTo(e.target.value)} className={filterClass} />
+          <button onClick={() => setRange(0)} className="px-2.5 py-1.5 text-xs font-medium rounded-lg text-gray-600 hover:bg-gray-100">This month</button>
+          <button onClick={() => setRange(1)} className="px-2.5 py-1.5 text-xs font-medium rounded-lg text-gray-600 hover:bg-gray-100">Last month</button>
+          {isAdmin && (
+            <select aria-label="Staff member" value={staffFilter} onChange={e => setStaffFilter(e.target.value)} className={`${filterClass} sm:ml-auto`}>
+              <option value="">All staff</option>
+              {staffOptions.map(m => (
+                <option key={m.id} value={m.id}>{m.full_name}{m.is_active ? '' : ' (inactive)'}</option>
+              ))}
+            </select>
           )}
         </div>
       </div>
@@ -910,14 +1037,16 @@ function AttendanceTab({ isAdmin }: { isAdmin: boolean }) {
         <div className="px-5 py-12 text-center text-sm text-gray-500">
           {loading
             ? 'Loading attendance…'
-            : isAdmin
-              ? 'No attendance records yet — staff check in from the button in the header'
-              : 'No punches recorded yet — use the Check In button in the header'}
+            : visible.length > 0
+              ? 'No punches in this date range'
+              : isAdmin
+                ? 'No attendance records yet — staff check in from the button in the header'
+                : 'No punches recorded yet — use the Check In button in the header'}
         </div>
       ) : (
         <div className="divide-y divide-gray-100">
           {days.map(([day, dayEntries]) => {
-            const dayTotal = dayEntries.reduce((sum, a) => sum + entryMinutes(a), 0)
+            const dayTotal = dayEntries.reduce((sum, a) => sum + punchMinutes(a), 0)
             const onDuty = dayEntries.filter(a => !a.check_out_at).length
             // One block per staff member, so their punches and total sit together
             const staffGroups = Object.entries(
@@ -939,13 +1068,13 @@ function AttendanceTab({ isAdmin }: { isAdmin: boolean }) {
                     {onDuty > 0 && (
                       <span className="text-xs text-green-600">{onDuty} still on duty</span>
                     )}
-                    <Badge variant="primary" size="sm">Day total {hm(dayTotal)}</Badge>
+                    <Badge variant="primary" size="sm">Day total {formatMinutes(dayTotal)}</Badge>
                   </div>
                 </div>
 
                 {staffGroups.map(([name, entries]) => {
-                  const staffTotal = entries.reduce((sum, a) => sum + entryMinutes(a), 0)
-                  const suspect = entries.some(a => entryMinutes(a) > SUSPECT_MINUTES)
+                  const staffTotal = entries.reduce((sum, a) => sum + punchMinutes(a), 0)
+                  const suspect = entries.some(a => punchMinutes(a) > SUSPECT_MINUTES)
                   return (
                     <div key={`${day}-${name}`} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center gap-2">
                       <div className="sm:w-40 flex-shrink-0">
@@ -966,7 +1095,7 @@ function AttendanceTab({ isAdmin }: { isAdmin: boolean }) {
                               className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs ${
                                 !a.check_out_at
                                   ? 'border-green-200 bg-green-50'
-                                  : entryMinutes(a) > SUSPECT_MINUTES
+                                  : punchMinutes(a) > SUSPECT_MINUTES
                                     ? 'border-amber-200 bg-amber-50'
                                     : 'border-gray-200 bg-white'
                               }`}
@@ -977,7 +1106,7 @@ function AttendanceTab({ isAdmin }: { isAdmin: boolean }) {
                                 {a.check_out_at ? format(parseISO(a.check_out_at), 'h:mm a') : 'on duty'}
                               </span>
                               {a.check_out_at && (
-                                <span className="font-medium text-gray-500">{hm(entryMinutes(a))}</span>
+                                <span className="font-medium text-gray-500">{formatMinutes(punchMinutes(a))}</span>
                               )}
                               {a.lat != null && a.lng != null ? (
                                 <a
@@ -999,7 +1128,7 @@ function AttendanceTab({ isAdmin }: { isAdmin: boolean }) {
 
                       {/* This staff member's total for the day */}
                       <div className="sm:w-28 flex-shrink-0 sm:text-right">
-                        <p className="text-sm font-semibold text-gray-900">{hm(staffTotal)}</p>
+                        <p className="text-sm font-semibold text-gray-900">{formatMinutes(staffTotal)}</p>
                         {suspect && (
                           <p className="text-xs text-amber-600" title="A punch longer than 16 hours — likely a missed punch out">
                             check punches

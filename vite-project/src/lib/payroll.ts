@@ -9,6 +9,8 @@ export interface PayoutBreakdown {
   expectedHours: number
   /** Hours actually recorded in attendance */
   actualHours: number
+  /** actualHours in full days of this person's daily hours — a half day is 0.5 */
+  workedDays: number
   /** actualHours / expectedHours, 0 when nothing is expected */
   ratio: number
   /** Salary scaled by the ratio — null when no salary is set */
@@ -64,6 +66,7 @@ export function payoutFor(
     workingDays: days.length,
     expectedHours,
     actualHours,
+    workedDays: dailyHours > 0 ? round1(actualHours / dailyHours) : 0,
     ratio,
     payout: salary != null ? Math.round(salary * ratio) : null,
     daysPresent,
