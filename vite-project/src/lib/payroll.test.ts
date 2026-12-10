@@ -52,13 +52,18 @@ describe('payroll', () => {
     expect(calc.payout).toBe(15000)
   })
 
-  it('counts worked days as full days of the daily hours', () => {
+  it('pays by days present, whatever the hours, on the days basis', () => {
     const month = new Date('2026-09-01T00:00:00')
-    // Two full days and one half day
-    const attendance = [att('2026-09-01', '09:00', '17:00'), att('2026-09-02', '09:00', '17:00'), att('2026-09-03', '09:00', '13:00')]
-    const calc = payoutFor(staff(), month, attendance, [])
-    expect(calc.daysPresent).toBe(3)
-    expect(calc.workedDays).toBe(2.5)
+    // 13 of 26 working days, one of them only 2 hours and one never punched out
+    const attendance = ['01','02','03','04','07','08','09','10','11','14','15','16']
+      .map(d => att(`2026-09-${d}`, '09:00', d === '16' ? '11:00' : '17:00'))
+    attendance.push({ id: 'open', profile_id: 's1', check_in_at: '2026-09-17T09:00:00', created_at: '' })
+    const calc = payoutFor(staff(), month, attendance, [], 'days')
+    expect(calc.daysPresent).toBe(13)
+    expect(calc.ratio).toBe(0.5)
+    expect(calc.payout).toBe(15000)
+    // The hours basis still pays for hours actually completed
+    expect(payoutFor(staff(), month, attendance, [], 'hours').payout).toBeLessThan(15000)
   })
 
   it('reports no payout when a salary has not been set', () => {
@@ -70,5 +75,7 @@ describe('payroll', () => {
     const open: Attendance = { id: 'o', profile_id: 's1', check_in_at: '2026-09-01T09:00:00', created_at: '' }
     const calc = payoutFor(staff(), new Date('2026-09-01T00:00:00'), [open], [])
     expect(calc.actualHours).toBe(0)
+    // ...but the day still counts as present
+    expect(calc.daysPresent).toBe(1)
   })
 })

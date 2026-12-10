@@ -17,7 +17,7 @@ const punch = (id: string, profile: string, date: string, inH: string, outH?: st
 const holiday = (d: string, name: string): Holiday => ({ id: d, holiday_date: d, name, is_national: false, created_at: '' })
 
 // Dec 2026: the 6th is a Sunday
-const people = [{ id: 'a', name: 'Asha' }, { id: 'b', name: 'Bala' }]
+const people = [{ id: 'a', name: 'Asha', dailyHours: 8 }, { id: 'b', name: 'Bala' }]
 const attendance = [
   punch('1', 'a', '2026-12-01', '09:00', '13:00'),
   punch('2', 'a', '2026-12-01', '14:00', '18:00'),
@@ -48,6 +48,9 @@ describe('attendance report', () => {
     expect(asha.daysPresent).toBe(3)
     expect(asha.openPunches).toBe(1)
     expect(asha.regularized).toBe(1)
+    // Two ways to count days: any punch, or hours ÷ 8 (16.5h → 2.1)
+    expect(asha.daysByHours).toBe(2.1)
+    expect(bala.daysByHours).toBe(0)
     // Today's open shift isn't averaged in as a zero day
     expect(asha.avgMinutesPerDay).toBe(495)
     // Absent on the 4th, 5th and 7th; today (8th) never counts as absent

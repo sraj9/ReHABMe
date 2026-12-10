@@ -15,6 +15,9 @@ const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const asDate = (key: string) => parseISO(`${key}T00:00:00`)
 const time = (iso: string) => format(parseISO(iso), 'h:mm a')
 
+const DAY_COUNTS_NOTE =
+  'Days present = days with any punch, hours not counted. Days by hours = hours worked / hours per day, so a 4h half day is 0.5.'
+
 /** Longer than a month the register gets too wide to print; the sheet always has it. */
 const PDF_REGISTER_MAX_DAYS = 31
 
@@ -46,6 +49,7 @@ export function downloadAttendanceSheet(report: AttendanceReport, opts: ExportOp
   const summaryRows: XlsxCell[][] = report.staff.map(s => [
     s.person.name,
     s.daysPresent,
+    s.daysByHours,
     s.daysAbsent,
     toHours(s.minutes),
     toHours(s.avgMinutesPerDay),
@@ -60,16 +64,19 @@ export function downloadAttendanceSheet(report: AttendanceReport, opts: ExportOp
     ['Working days', report.workingDays],
     ['Holidays', holidays.length ? holidays.join(', ') : 'None'],
     ['Generated', format(new Date(), 'd MMM yyyy, h:mm a')],
+    [],
+    [DAY_COUNTS_NOTE],
   )
 
   const registerRows: XlsxCell[][] = report.staff.map(s => [
     s.person.name,
     ...report.days.map(d => registerMark(s, d)),
     s.daysPresent,
+    s.daysByHours,
     s.daysAbsent,
     toHours(s.minutes),
   ])
-  registerRows.push([], [REGISTER_LEGEND])
+  registerRows.push([], [REGISTER_LEGEND], [DAY_COUNTS_NOTE])
 
   const punchRows: XlsxCell[][] = report.punches.map(p => [
     asDate(p.date),
@@ -88,6 +95,7 @@ export function downloadAttendanceSheet(report: AttendanceReport, opts: ExportOp
       columns: [
         { header: 'Staff', width: 26 },
         { header: 'Days present', width: 13 },
+        { header: 'Days by hours', width: 14 },
         { header: 'Days absent', width: 13 },
         { header: 'Total hours', width: 13 },
         { header: 'Avg hours / day', width: 15 },
@@ -102,6 +110,7 @@ export function downloadAttendanceSheet(report: AttendanceReport, opts: ExportOp
         { header: 'Staff', width: 24 },
         ...report.days.map(d => ({ header: format(asDate(d.date), 'd EEE'), width: 7 })),
         { header: 'Present', width: 9 },
+        { header: 'By hours', width: 10 },
         { header: 'Absent', width: 9 },
         { header: 'Hours', width: 9 },
       ],
@@ -167,10 +176,11 @@ export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOpti
     ...base,
     startY: 33,
     theme: 'striped',
-    head: [['Staff', 'Days present', 'Days absent', 'Total hours', 'Avg / day', 'Regularized', 'Open punches']],
+    head: [['Staff', 'Days present', 'Days by hours', 'Days absent', 'Total hours', 'Avg / day', 'Regularized', 'Open punches']],
     body: report.staff.map(s => [
       s.person.name,
       s.daysPresent,
+      s.daysByHours.toFixed(1),
       s.daysAbsent,
       formatMinutes(s.minutes),
       formatMinutes(s.avgMinutesPerDay),
@@ -181,7 +191,7 @@ export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOpti
 
   // Register — one column per day
   if (report.days.length <= PDF_REGISTER_MAX_DAYS && report.staff.length > 0) {
-    const dayWidth = Math.min(8, (pageWidth - margin * 2 - 38 - 3 * 10) / report.days.length)
+    const dayWidth = Math.min(8, (pageWidth - margin * 2 - 38 - 44) / report.days.length)
     autoTable(doc, {
       ...base,
       startY: lastY() + 8,
@@ -193,13 +203,15 @@ export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOpti
         0: { halign: 'left', cellWidth: 38 },
         ...Object.fromEntries(report.days.map((_, i) => [i + 1, { cellWidth: dayWidth }])),
         [report.days.length + 1]: { cellWidth: 10 },
-        [report.days.length + 2]: { cellWidth: 10 },
-        [report.days.length + 3]: { cellWidth: 12 },
+        [report.days.length + 2]: { cellWidth: 12 },
+        [report.days.length + 3]: { cellWidth: 10 },
+        [report.days.length + 4]: { cellWidth: 12 },
       },
       head: [[
         'Staff',
         ...report.days.map(d => `${format(asDate(d.date), 'd')}\n${format(asDate(d.date), 'EEEEEE')}`),
         'Pres.',
+        'By hrs',
         'Abs.',
         'Hours',
       ]],
@@ -210,6 +222,7 @@ export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOpti
           return typeof mark === 'number' ? mark.toFixed(1) : mark
         }),
         s.daysPresent,
+        s.daysByHours.toFixed(1),
         s.daysAbsent,
         toHours(s.minutes).toFixed(1),
       ] as CellInput[]),
@@ -222,7 +235,7 @@ export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOpti
       },
     })
     doc.setFontSize(7).setTextColor(107, 114, 128)
-    doc.text(REGISTER_LEGEND, margin, lastY() + 4)
+    doc.text(`${REGISTER_LEGEND}  ${DAY_COUNTS_NOTE}`, margin, lastY() + 4, { maxWidth: pageWidth - margin * 2 })
   }
 
   // Daily log — every punch, grouped per person per day

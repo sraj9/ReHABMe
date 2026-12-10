@@ -14,7 +14,7 @@ import { useAttendanceContext } from '../../context/AttendanceContext'
 import { useAttendanceRequestsContext } from '../../context/AttendanceRequestsContext'
 import { useHolidaysContext } from '../../context/HolidaysContext'
 import RegularizeAttendanceModal from '../../components/RegularizeAttendanceModal'
-import { payoutFor } from '../../lib/payroll'
+import { payoutFor, type PayBasis } from '../../lib/payroll'
 import { buildAttendanceReport, dayKey, formatMinutes, punchMinutes } from '../../lib/attendanceReport'
 import { formatCurrency } from '../../lib/format'
 import { useToast } from '../../context/ToastContext'
@@ -655,16 +655,16 @@ function PayrollTab() {
   const { attendance } = useAttendanceContext()
   const { holidays } = useHolidaysContext()
   const [month, setMonth] = useState(() => format(new Date(), 'yyyy-MM'))
-  // Same numbers either way; days = hours ÷ that person's hours per day.
-  // The choice is remembered on this device.
-  const [unit, setUnitState] = useState<'days' | 'hours'>(() => {
+  // Days: any punch on a day marks it present, hours ignored. Hours: pro-rata
+  // on hours worked. The choice is remembered on this device.
+  const [unit, setUnitState] = useState<PayBasis>(() => {
     try {
       return localStorage.getItem('rehabme_payroll_unit') === 'hours' ? 'hours' : 'days'
     } catch {
       return 'days'
     }
   })
-  const setUnit = (u: 'days' | 'hours') => {
+  const setUnit = (u: PayBasis) => {
     setUnitState(u)
     try {
       localStorage.setItem('rehabme_payroll_unit', u)
@@ -675,7 +675,10 @@ function PayrollTab() {
 
   const monthDate = parseISO(`${month}-01T00:00:00`)
   const active = staff.filter(m => m.is_active)
-  const rows = active.map(m => ({ member: m, calc: payoutFor(m, monthDate, attendance, holidays) }))
+  const rows = active.map(m => ({ member: m, calc: payoutFor(m, monthDate, attendance, holidays, unit) }))
+  const columns = unit === 'days'
+    ? ['Staff', 'Salary', 'Working Days', 'Present', 'Attendance', 'Payout']
+    : ['Staff', 'Salary', 'Hours/Day', 'Expected', 'Worked', 'Attendance', 'Payout']
   const totalPayout = rows.reduce((sum, r) => sum + (r.calc.payout ?? 0), 0)
   const missingSalary = rows.filter(r => r.calc.payout === null).length
   const monthHolidays = holidays.filter(h => h.holiday_date.startsWith(month))
@@ -693,8 +696,8 @@ function PayrollTab() {
           </div>
           <div className="flex items-center gap-3 flex-wrap">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-gray-500">Show in</span>
-              <div className="flex bg-gray-100 rounded-lg p-0.5" role="group" aria-label="Show attendance in">
+              <span className="text-xs font-medium text-gray-500">Pay by</span>
+              <div className="flex bg-gray-100 rounded-lg p-0.5" role="group" aria-label="Pay by">
                 {(['days', 'hours'] as const).map(u => (
                   <button
                     key={u}
@@ -718,35 +721,33 @@ function PayrollTab() {
           <table className="w-full">
             <thead>
               <tr className="border-b border-gray-100">
-                {['Staff', 'Salary', 'Hours/Day', 'Expected', 'Worked', 'Attendance', 'Payout'].map(h => (
+                {columns.map(h => (
                   <th key={h} className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
               {rows.length === 0 ? (
-                <tr><td colSpan={7} className="px-5 py-10 text-center text-sm text-gray-500">No active staff</td></tr>
+                <tr><td colSpan={columns.length} className="px-5 py-10 text-center text-sm text-gray-500">No active staff</td></tr>
               ) : rows.map(({ member, calc }) => {
                 const pct = Math.round(calc.ratio * 100)
                 return (
                   <tr key={member.id}>
                     <td className="px-5 py-3.5">
                       <p className="text-sm font-medium text-gray-900">{member.full_name}</p>
-                      <p className="text-xs text-gray-500">{calc.daysPresent} days present</p>
+                      {unit === 'hours' && <p className="text-xs text-gray-500">{calc.daysPresent} days present</p>}
                     </td>
                     <td className="px-5 py-3.5 text-sm text-gray-600">
                       {member.monthly_salary != null ? formatCurrency(Number(member.monthly_salary)) : <span className="text-amber-600 text-xs">not set</span>}
                     </td>
-                    <td className="px-5 py-3.5 text-sm text-gray-600">{Number(member.daily_working_hours ?? 8)}h</td>
                     {unit === 'days' ? (
                       <>
-                        <td className="px-5 py-3.5 text-sm text-gray-600">{calc.workingDays} days</td>
-                        <td className="px-5 py-3.5 text-sm font-medium text-gray-900" title={`${calc.actualHours}h worked ÷ ${Number(member.daily_working_hours ?? 8)}h per day`}>
-                          {calc.workedDays} days
-                        </td>
+                        <td className="px-5 py-3.5 text-sm text-gray-600">{calc.workingDays}</td>
+                        <td className="px-5 py-3.5 text-sm font-medium text-gray-900">{calc.daysPresent}</td>
                       </>
                     ) : (
                       <>
+                        <td className="px-5 py-3.5 text-sm text-gray-600">{Number(member.daily_working_hours ?? 8)}h</td>
                         <td className="px-5 py-3.5 text-sm text-gray-600">{calc.expectedHours}h</td>
                         <td className="px-5 py-3.5 text-sm font-medium text-gray-900">{calc.actualHours}h</td>
                       </>
@@ -766,7 +767,7 @@ function PayrollTab() {
             {rows.length > 0 && (
               <tfoot>
                 <tr className="bg-gray-50/70 border-t border-gray-100">
-                  <td colSpan={6} className="px-5 py-3 text-xs font-semibold text-gray-600">
+                  <td colSpan={columns.length - 1} className="px-5 py-3 text-xs font-semibold text-gray-600">
                     Total payout for {format(monthDate, 'MMMM yyyy')}
                     {missingSalary > 0 && <span className="font-normal text-amber-600"> · {missingSalary} without a salary set</span>}
                   </td>
@@ -778,7 +779,7 @@ function PayrollTab() {
         </div>
         <p className="px-5 py-3 text-xs text-gray-400 border-t border-gray-100">
           {unit === 'days'
-            ? 'Worked days = hours worked ÷ hours per day, so a 4h half day counts as 0.5. Payout = salary x (worked days / working days).'
+            ? 'Any punch on a day marks it present — hours are not counted. Payout = salary x (days present / working days).'
             : 'Payout = salary x (hours worked / hours expected).'}{' '}
           Over 100% means overtime — adjust manually when paying.
         </p>
@@ -946,11 +947,12 @@ function AttendanceTab({ isAdmin }: { isAdmin: boolean }) {
     try {
       const { downloadAttendanceSheet, downloadAttendancePdf } = await import('../../lib/attendanceExport')
       // Everyone in scope gets a row, so a person with no punches shows as absent
+      const asPerson = (m: StaffProfile) => ({ id: m.id, name: m.full_name, dailyHours: m.daily_working_hours ?? undefined })
       const people = !isAdmin
-        ? profile ? [{ id: profile.id, name: profile.full_name }] : []
+        ? profile ? [asPerson(profile)] : []
         : selectedStaff
-          ? [{ id: selectedStaff.id, name: selectedStaff.full_name }]
-          : staff.filter(m => m.is_active).map(m => ({ id: m.id, name: m.full_name }))
+          ? [asPerson(selectedStaff)]
+          : staff.filter(m => m.is_active).map(asPerson)
       const report = buildAttendanceReport({ attendance: visible, people, from: start, to: end, holidays })
       if (kind === 'sheet') downloadAttendanceSheet(report, { scope })
       else downloadAttendancePdf(report, { scope })

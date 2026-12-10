@@ -11,6 +11,8 @@ import type { Attendance, Holiday } from './types'
 export interface ReportPerson {
   id: string
   name: string
+  /** Hours that make a full day for this person; 8 when not set */
+  dailyHours?: number
 }
 
 export interface ReportDay {
@@ -38,7 +40,10 @@ export interface ReportPunch {
 export interface StaffAttendance {
   person: ReportPerson
   minutes: number
+  /** Days with any punch — hours not considered */
   daysPresent: number
+  /** Hours worked in full days of the person's daily hours — a 4h half day is 0.5 */
+  daysByHours: number
   /** Average over days with completed hours, so today's open shift doesn't drag it down */
   avgMinutesPerDay: number
   /** Working days before today with no punch at all */
@@ -107,16 +112,22 @@ export function buildAttendanceReport({
     }
   })
 
-  const names = new Map(people.map(p => [p.id, p.name]))
+  const roster = new Map(people.map(p => [p.id, p]))
   const punches: ReportPunch[] = attendance
     .map(a => ({ a, date: dayKey(a.check_in_at) }))
     .filter(({ date }) => date >= start && date <= end)
     .map(({ a, date }) => {
-      if (!names.has(a.profile_id)) names.set(a.profile_id, a.profile?.full_name ?? 'Unknown')
+      if (!roster.has(a.profile_id)) {
+        roster.set(a.profile_id, {
+          id: a.profile_id,
+          name: a.profile?.full_name ?? 'Unknown',
+          dailyHours: a.profile?.daily_working_hours ?? undefined,
+        })
+      }
       return {
         id: a.id,
         profileId: a.profile_id,
-        name: names.get(a.profile_id) as string,
+        name: (roster.get(a.profile_id) as ReportPerson).name,
         date,
         checkIn: a.check_in_at,
         checkOut: a.check_out_at ?? null,
@@ -128,9 +139,9 @@ export function buildAttendanceReport({
     })
     .sort((x, y) => x.date.localeCompare(y.date) || x.name.localeCompare(y.name) || x.checkIn.localeCompare(y.checkIn))
 
-  const staff: StaffAttendance[] = [...names.entries()]
-    .map(([id, name]) => {
-      const mine = punches.filter(p => p.profileId === id)
+  const staff: StaffAttendance[] = [...roster.values()]
+    .map(person => {
+      const mine = punches.filter(p => p.profileId === person.id)
       const byDay = new Map<string, { minutes: number; open: boolean }>()
       for (const p of mine) {
         const day = byDay.get(p.date) ?? { minutes: 0, open: false }
@@ -140,10 +151,12 @@ export function buildAttendanceReport({
       }
       const minutes = mine.reduce((sum, p) => sum + p.minutes, 0)
       const daysWithHours = [...byDay.values()].filter(d => d.minutes > 0).length
+      const dailyHours = Number(person.dailyHours ?? 8)
       return {
-        person: { id, name },
+        person,
         minutes,
         daysPresent: byDay.size,
+        daysByHours: dailyHours > 0 ? Math.round((minutes / 60 / dailyHours) * 10) / 10 : 0,
         avgMinutesPerDay: daysWithHours > 0 ? Math.round(minutes / daysWithHours) : 0,
         daysAbsent: days.filter(d => d.kind === 'working' && d.date < todayKey && !byDay.has(d.date)).length,
         openPunches: mine.filter(p => !p.checkOut).length,
