@@ -684,6 +684,27 @@ function PayrollTab() {
   const monthHolidays = holidays.filter(h => h.holiday_date.startsWith(month))
   const workingDays = rows[0]?.calc.workingDays ?? 0
 
+  const toast = useToast()
+  const [exporting, setExporting] = useState<'sheet' | 'pdf' | null>(null)
+  const download = async (kind: 'sheet' | 'pdf') => {
+    if (!month || rows.length === 0) {
+      toast.error(!month ? 'Pick a month first' : 'No active staff to include')
+      return
+    }
+    setExporting(kind)
+    try {
+      const { downloadPayrollSheet, downloadPayrollPdf } = await import('../../lib/payrollExport')
+      const data = { month: monthDate, basis: unit, rows, holidays: monthHolidays }
+      if (kind === 'sheet') downloadPayrollSheet(data)
+      else downloadPayrollPdf(data)
+    } catch (err) {
+      console.error('Payroll export failed', err)
+      toast.error('Could not create the download. Please try again.')
+    } finally {
+      setExporting(null)
+    }
+  }
+
   return (
     <div className="space-y-5">
       <Card padding="none">
@@ -713,6 +734,30 @@ function PayrollTab() {
             <div className="flex items-center gap-2">
               <label htmlFor="payroll-month" className="text-xs font-medium text-gray-500">Month</label>
               <input id="payroll-month" type="month" value={month} onChange={e => setMonth(e.target.value)} className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3d9cd6]" />
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                loading={exporting === 'sheet'}
+                disabled={exporting !== null}
+                icon={<FileSpreadsheet size={14} />}
+                onClick={() => void download('sheet')}
+                title="Excel / Google Sheets — this month's payout, with absent dates"
+              >
+                Sheet
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                loading={exporting === 'pdf'}
+                disabled={exporting !== null}
+                icon={<FileDown size={14} />}
+                onClick={() => void download('pdf')}
+                title="Printable PDF — this month's payout, with absent dates"
+              >
+                PDF
+              </Button>
             </div>
           </div>
         </div>

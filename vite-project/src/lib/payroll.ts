@@ -14,6 +14,8 @@ export interface PayoutBreakdown {
   actualHours: number
   /** Days with at least one punch, even one not yet punched out */
   daysPresent: number
+  /** Working days before today with no punch at all, yyyy-MM-dd */
+  absentDates: string[]
   /** Worked against expected on the chosen basis, 0 when nothing is expected */
   ratio: number
   /** Salary scaled by the ratio — null when no salary is set */
@@ -38,15 +40,19 @@ export function workingDaysInMonth(month: Date, holidays: Holiday[]): Date[] {
  * One staff member's month: hours from completed punches, and days with
  * any punch at all (so a day still on duty already counts as present).
  */
-export function hoursWorked(profileId: string, month: Date, attendance: Attendance[]): { hours: number; days: number } {
+export function hoursWorked(
+  profileId: string,
+  month: Date,
+  attendance: Attendance[]
+): { hours: number; days: number; dates: Set<string> } {
   const prefix = format(month, 'yyyy-MM')
   const mine = attendance.filter(a => a.profile_id === profileId && localDay(a.check_in_at).startsWith(prefix))
   const minutes = mine.reduce(
     (sum, a) => sum + (a.check_out_at ? Math.max(0, differenceInMinutes(parseISO(a.check_out_at), parseISO(a.check_in_at))) : 0),
     0
   )
-  const days = new Set(mine.map(a => localDay(a.check_in_at))).size
-  return { hours: round1(minutes / 60), days }
+  const dates = new Set(mine.map(a => localDay(a.check_in_at)))
+  return { hours: round1(minutes / 60), days: dates.size, dates }
 }
 
 /**
@@ -59,13 +65,16 @@ export function payoutFor(
   month: Date,
   attendance: Attendance[],
   holidays: Holiday[],
-  basis: PayBasis = 'hours'
+  basis: PayBasis = 'hours',
+  today: Date = new Date()
 ): PayoutBreakdown {
   const monthHolidays = holidays.filter(h => h.holiday_date.startsWith(format(month, 'yyyy-MM')))
-  const workingDays = workingDaysInMonth(month, holidays).length
+  const openDays = workingDaysInMonth(month, holidays).map(d => format(d, 'yyyy-MM-dd'))
+  const workingDays = openDays.length
   const dailyHours = Number(staff.daily_working_hours ?? 8)
   const expectedHours = round1(workingDays * dailyHours)
-  const { hours: actualHours, days: daysPresent } = hoursWorked(staff.id, month, attendance)
+  const { hours: actualHours, days: daysPresent, dates } = hoursWorked(staff.id, month, attendance)
+  const todayKey = format(today, 'yyyy-MM-dd')
   const ratio = basis === 'days'
     ? (workingDays > 0 ? daysPresent / workingDays : 0)
     : (expectedHours > 0 ? actualHours / expectedHours : 0)
@@ -76,6 +85,7 @@ export function payoutFor(
     expectedHours,
     actualHours,
     daysPresent,
+    absentDates: openDays.filter(d => d < todayKey && !dates.has(d)),
     ratio,
     payout: salary != null ? Math.round(salary * ratio) : null,
     holidays: monthHolidays,

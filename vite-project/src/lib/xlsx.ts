@@ -142,6 +142,8 @@ export function buildXlsx(sheets: XlsxSheet[]): Uint8Array {
   return zipSync(files)
 }
 
+export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
 /** Hands the browser a file to save. */
 export function downloadFile(data: Uint8Array | Blob, filename: string, type: string): void {
   const blob = data instanceof Blob ? data : new Blob([data as BlobPart], { type })

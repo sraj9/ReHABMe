@@ -48,6 +48,8 @@ export interface StaffAttendance {
   avgMinutesPerDay: number
   /** Working days before today with no punch at all */
   daysAbsent: number
+  /** Those days, yyyy-MM-dd, in order */
+  absentDates: string[]
   openPunches: number
   regularized: number
   /** Per day: completed minutes, and whether a punch is still open */
@@ -77,6 +79,12 @@ export function formatMinutes(mins: number): string {
 export const toHours = (mins: number): number => Math.round((mins / 60) * 100) / 100
 
 export const dayKey = (iso: string): string => format(parseISO(iso), 'yyyy-MM-dd')
+
+/** ['2026-12-04', '2026-12-08'] → "4 Dec, 8 Dec"; the year is added when the dates span years */
+export function formatDateList(dates: string[]): string {
+  const spansYears = new Set(dates.map(d => d.slice(0, 4))).size > 1
+  return dates.map(d => format(parseISO(`${d}T00:00:00`), spansYears ? 'd MMM yyyy' : 'd MMM')).join(', ')
+}
 
 export function buildAttendanceReport({
   attendance,
@@ -152,13 +160,17 @@ export function buildAttendanceReport({
       const minutes = mine.reduce((sum, p) => sum + p.minutes, 0)
       const daysWithHours = [...byDay.values()].filter(d => d.minutes > 0).length
       const dailyHours = Number(person.dailyHours ?? 8)
+      const absentDates = days
+        .filter(d => d.kind === 'working' && d.date < todayKey && !byDay.has(d.date))
+        .map(d => d.date)
       return {
         person,
         minutes,
         daysPresent: byDay.size,
         daysByHours: dailyHours > 0 ? Math.round((minutes / 60 / dailyHours) * 10) / 10 : 0,
         avgMinutesPerDay: daysWithHours > 0 ? Math.round(minutes / daysWithHours) : 0,
-        daysAbsent: days.filter(d => d.kind === 'working' && d.date < todayKey && !byDay.has(d.date)).length,
+        daysAbsent: absentDates.length,
+        absentDates,
         openPunches: mine.filter(p => !p.checkOut).length,
         regularized: mine.filter(p => p.regularized).length,
         byDay,

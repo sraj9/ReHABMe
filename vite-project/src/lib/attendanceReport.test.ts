@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { unzipSync, strFromU8 } from 'fflate'
-import { buildAttendanceReport, registerMark } from './attendanceReport'
+import { buildAttendanceReport, formatDateList, registerMark } from './attendanceReport'
 import { buildXlsx, columnName } from './xlsx'
 import type { Attendance, Holiday } from './types'
 
@@ -55,6 +55,8 @@ describe('attendance report', () => {
     expect(asha.avgMinutesPerDay).toBe(495)
     // Absent on the 4th, 5th and 7th; today (8th) never counts as absent
     expect(asha.daysAbsent).toBe(3)
+    expect(asha.absentDates).toEqual(['2026-12-04', '2026-12-05', '2026-12-07'])
+    expect(formatDateList(asha.absentDates)).toBe('4 Dec, 5 Dec, 7 Dec')
   })
 
   it('lists people with no punches as absent on every past working day', () => {
@@ -77,6 +79,13 @@ describe('attendance report', () => {
   it('swaps a reversed range', () => {
     const r = buildAttendanceReport({ attendance, people, from: '2026-12-02', to: '2026-12-01', holidays: [] })
     expect([r.from, r.to]).toEqual(['2026-12-01', '2026-12-02'])
+  })
+})
+
+describe('formatDateList', () => {
+  it('adds the year only when dates cross a year', () => {
+    expect(formatDateList([])).toBe('')
+    expect(formatDateList(['2026-12-31', '2027-01-02'])).toBe('31 Dec 2026, 2 Jan 2027')
   })
 })
 

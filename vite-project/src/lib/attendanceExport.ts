@@ -1,16 +1,13 @@
 import { format, parseISO } from 'date-fns'
-import { jsPDF } from 'jspdf'
 import { autoTable, type CellInput } from 'jspdf-autotable'
-import { buildXlsx, downloadFile, type XlsxCell } from './xlsx'
-import { formatMinutes, registerMark, REGISTER_LEGEND, toHours, type AttendanceReport } from './attendanceReport'
+import { buildXlsx, downloadFile, XLSX_TYPE, type XlsxCell } from './xlsx'
+import { finishReport, MARGIN, startReport, tableBase } from './pdfReport'
+import { formatDateList, formatMinutes, registerMark, REGISTER_LEGEND, toHours, type AttendanceReport } from './attendanceReport'
 
 /**
  * Attendance downloads. Loaded on demand from the attendance page, so the
  * PDF and zip libraries stay out of the main bundle.
  */
-
-const BRAND: [number, number, number] = [61, 156, 214]
-const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 const asDate = (key: string) => parseISO(`${key}T00:00:00`)
 const time = (iso: string) => format(parseISO(iso), 'h:mm a')
@@ -51,6 +48,7 @@ export function downloadAttendanceSheet(report: AttendanceReport, opts: ExportOp
     s.daysPresent,
     s.daysByHours,
     s.daysAbsent,
+    formatDateList(s.absentDates),
     toHours(s.minutes),
     toHours(s.avgMinutesPerDay),
     s.regularized,
@@ -96,8 +94,9 @@ export function downloadAttendanceSheet(report: AttendanceReport, opts: ExportOp
         { header: 'Staff', width: 26 },
         { header: 'Days present', width: 13 },
         { header: 'Days by hours', width: 14 },
-        { header: 'Days absent', width: 13 },
-        { header: 'Total hours', width: 13 },
+        { header: 'Days absent', width: 12 },
+        { header: 'Absent dates', width: 40 },
+        { header: 'Total hours', width: 12 },
         { header: 'Avg hours / day', width: 15 },
         { header: 'Regularized punches', width: 19 },
         { header: 'Open punches', width: 13 },
@@ -139,49 +138,26 @@ export function downloadAttendanceSheet(report: AttendanceReport, opts: ExportOp
 // ------------------------------------------------------------------
 
 export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOptions): void {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
-  const pageWidth = doc.internal.pageSize.getWidth()
-  const pageHeight = doc.internal.pageSize.getHeight()
-  const margin = 10
-  const lastY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY
-
-  // Header
-  doc.setFont('helvetica', 'bold').setFontSize(16).setTextColor(...BRAND)
-  doc.text('ReHABMe', margin, 15)
-  doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(107, 114, 128)
-  doc.text('Rehabilitation & Physiotherapy Center', margin, 20)
-  doc.setFont('helvetica', 'bold').setFontSize(14).setTextColor(26, 35, 50)
-  doc.text('Staff Attendance', pageWidth - margin, 15, { align: 'right' })
-  doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(107, 114, 128)
-  doc.text(`${periodLabel(report)}  |  ${opts.scope}`, pageWidth - margin, 20, { align: 'right' })
-  doc.setDrawColor(...BRAND).setLineWidth(0.8).line(margin, 23, pageWidth - margin, 23)
-
   const holidays = holidaysIn(report)
-  doc.setFontSize(9).setTextColor(75, 85, 99)
-  doc.text(
-    `${report.workingDays} working day${report.workingDays === 1 ? '' : 's'}  |  Sundays off  |  Holidays: ${holidays.length ? holidays.join(', ') : 'none'}`,
-    margin,
-    29,
-    { maxWidth: pageWidth - margin * 2 }
+  const { doc, pageWidth, startY, lastY } = startReport(
+    'Staff Attendance',
+    `${periodLabel(report)}  |  ${opts.scope}`,
+    `${report.workingDays} working day${report.workingDays === 1 ? '' : 's'}  |  Sundays off  |  Holidays: ${holidays.length ? holidays.join(', ') : 'none'}`
   )
-
-  const base = {
-    margin: { left: margin, right: margin, bottom: 14 },
-    styles: { fontSize: 8, cellPadding: 1.6, textColor: [26, 35, 50] as [number, number, number] },
-    headStyles: { fillColor: BRAND, textColor: 255, fontStyle: 'bold' as const },
-  }
 
   // Summary
   autoTable(doc, {
-    ...base,
-    startY: 33,
+    ...tableBase,
+    startY,
     theme: 'striped',
-    head: [['Staff', 'Days present', 'Days by hours', 'Days absent', 'Total hours', 'Avg / day', 'Regularized', 'Open punches']],
+    head: [['Staff', 'Days present', 'Days by hours', 'Days absent', 'Absent dates', 'Total hours', 'Avg / day', 'Regularized', 'Open punches']],
+    columnStyles: { 0: { cellWidth: 42 }, 4: { cellWidth: 70 } },
     body: report.staff.map(s => [
       s.person.name,
       s.daysPresent,
       s.daysByHours.toFixed(1),
       s.daysAbsent,
+      formatDateList(s.absentDates) || '-',
       formatMinutes(s.minutes),
       formatMinutes(s.avgMinutesPerDay),
       s.regularized,
@@ -191,14 +167,14 @@ export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOpti
 
   // Register — one column per day
   if (report.days.length <= PDF_REGISTER_MAX_DAYS && report.staff.length > 0) {
-    const dayWidth = Math.min(8, (pageWidth - margin * 2 - 38 - 44) / report.days.length)
+    const dayWidth = Math.min(8, (pageWidth - MARGIN * 2 - 38 - 44) / report.days.length)
     autoTable(doc, {
-      ...base,
+      ...tableBase,
       startY: lastY() + 8,
       theme: 'grid',
       tableWidth: 'wrap',
-      styles: { ...base.styles, fontSize: 6.5, cellPadding: 0.6, halign: 'center', lineColor: [229, 231, 235], lineWidth: 0.1 },
-      headStyles: { ...base.headStyles, fontSize: 6.5 },
+      styles: { ...tableBase.styles, fontSize: 6.5, cellPadding: 0.6, halign: 'center', lineColor: [229, 231, 235], lineWidth: 0.1 },
+      headStyles: { ...tableBase.headStyles, fontSize: 6.5 },
       columnStyles: {
         0: { halign: 'left', cellWidth: 38 },
         ...Object.fromEntries(report.days.map((_, i) => [i + 1, { cellWidth: dayWidth }])),
@@ -235,7 +211,7 @@ export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOpti
       },
     })
     doc.setFontSize(7).setTextColor(107, 114, 128)
-    doc.text(`${REGISTER_LEGEND}  ${DAY_COUNTS_NOTE}`, margin, lastY() + 4, { maxWidth: pageWidth - margin * 2 })
+    doc.text(`${REGISTER_LEGEND}  ${DAY_COUNTS_NOTE}`, MARGIN, lastY() + 4, { maxWidth: pageWidth - MARGIN * 2 })
   }
 
   // Daily log — every punch, grouped per person per day
@@ -245,7 +221,7 @@ export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOpti
     groups.set(key, [...(groups.get(key) ?? []), p])
   }
   autoTable(doc, {
-    ...base,
+    ...tableBase,
     startY: lastY() + 10,
     theme: 'striped',
     head: [['Date', 'Staff', 'Punches', 'Hours']],
@@ -262,15 +238,5 @@ export function downloadAttendancePdf(report: AttendanceReport, opts: ExportOpti
         ]),
   })
 
-  // Footer on every page
-  const pages = doc.getNumberOfPages()
-  const generated = `Generated ${format(new Date(), 'd MMM yyyy, h:mm a')}`
-  for (let i = 1; i <= pages; i++) {
-    doc.setPage(i)
-    doc.setFontSize(7).setTextColor(156, 163, 175)
-    doc.text(generated, margin, pageHeight - 6)
-    doc.text(`Page ${i} of ${pages}`, pageWidth - margin, pageHeight - 6, { align: 'right' })
-  }
-
-  downloadFile(doc.output('blob'), fileName(report, opts, 'pdf'), 'application/pdf')
+  downloadFile(finishReport(doc), fileName(report, opts, 'pdf'), 'application/pdf')
 }

@@ -66,6 +66,14 @@ describe('payroll', () => {
     expect(payoutFor(staff(), month, attendance, [], 'hours').payout).toBeLessThan(15000)
   })
 
+  it('lists absent working days up to yesterday', () => {
+    const month = new Date('2026-09-01T00:00:00')
+    // Present 1st and 3rd; the 6th is a Sunday; the 7th is a holiday; today is the 9th
+    const attendance = [att('2026-09-01', '09:00', '17:00'), att('2026-09-03', '09:00', '17:00')]
+    const calc = payoutFor(staff(), month, attendance, [holiday('2026-09-07', 'Closed')], 'days', new Date('2026-09-09T12:00:00'))
+    expect(calc.absentDates).toEqual(['2026-09-02', '2026-09-04', '2026-09-05', '2026-09-08'])
+  })
+
   it('reports no payout when a salary has not been set', () => {
     const calc = payoutFor(staff({ monthly_salary: null }), new Date('2026-09-01T00:00:00'), [], [])
     expect(calc.payout).toBeNull()
